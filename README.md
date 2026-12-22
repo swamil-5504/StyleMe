@@ -1,56 +1,72 @@
-# Welcome to your Expo app 👋
+# StyleMe
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+AI-powered digital wardrobe and personal stylist. Photograph the clothes you own; StyleMe builds a clean digital
+closet and recommends outfits **only from items you actually own**.
 
-## Get started
+Current release: **v0.1.0 — Foundation** (see [RELEASES.md](RELEASES.md) and [BUILD_STATUS.md](BUILD_STATUS.md)).
 
-1. Install dependencies
+## Stack
 
+Expo SDK 58 · React Native 0.88 · React 19.3 · TypeScript 6 (strict) · Expo Router (native tabs) · Reanimated 4 ·
+Zustand · TanStack Query · expo-sqlite · react-native-svg · Jest (jest-expo) + React Native Testing Library ·
+ESLint (eslint-config-expo) + Prettier.
+
+## Setup on Windows
+
+1. Install Node.js 22 LTS (see `.nvmrc`; Node 24 also works for development) and Git.
+2. Clone and install:
    ```bash
+   git clone https://github.com/swamil-5504/StyleMe.git
+   cd StyleMe
    npm install
    ```
+3. Install **Expo Go** from the App Store on your iPhone.
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run on your iPhone (no Mac, no paid Apple account)
 
 ```bash
-npm run reset-project
+npm start            # PC and iPhone on the same Wi-Fi
+npx expo start --tunnel   # if they are on different networks
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Scan the QR code with the iPhone Camera app; it opens in Expo Go. Code changes reload live.
+See [docs/ios-setup.md](docs/ios-setup.md) for what each Apple account tier allows.
 
-### Other setup steps
+## Scripts
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+| Command | What it does | Requirements |
+|---|---|---|
+| `npm start` | Metro dev server for Expo Go | none |
+| `npm run web` | Browser preview | none |
+| `npm run typecheck` | `tsc --noEmit` | none |
+| `npm run lint` | ESLint | none |
+| `npm test` | Jest unit/component tests | none |
+| `npm run check` | typecheck + lint + tests | none |
+| `npm run ios:dev` | Dev server for a development build | an installed dev build |
+| `npm run ios:build` | EAS development build for a device | Expo account + **paid** Apple Developer Program |
+| `npm run ios:build:simulator` | EAS build for the iOS Simulator | Expo account; Simulator needs a Mac |
+| `npm run ios:preview` | EAS internal (Ad Hoc) build | Expo account + **paid** Apple account + registered UDID |
+| `npm run ios:update` | EAS Update (OTA JS update) | Expo account + `expo-updates` (added in a later phase) |
+| `npm run ios:submit` | Submit to TestFlight / App Store | **paid** Apple account |
+| `npm run android:preview` | Installable Android APK via EAS | Expo account (free) |
 
-## Learn more
+## Project layout
 
-To learn more about developing your project with Expo, look at the following resources:
+```
+src/app/          Expo Router screens (every file is a route)
+src/components/   Reusable UI components
+src/theme/        Design tokens (colours, type, spacing)
+src/store/        Zustand stores
+src/services/     Platform services (storage, later image processing, sync)
+src/utils/        Pure helpers
+tests/            Jest tests
+docs/             Architecture and setup documentation
+scripts/          Asset generation scripts
+```
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
+## Documentation
 
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+- [docs/architecture.md](docs/architecture.md): architecture, layers, roadmap
+- [docs/ios-setup.md](docs/ios-setup.md): installing on iPhone, Apple account options
+- [docs/android-setup.md](docs/android-setup.md): Android builds
+- [CHANGELOG.md](CHANGELOG.md), [RELEASES.md](RELEASES.md), [BUILD_STATUS.md](BUILD_STATUS.md)

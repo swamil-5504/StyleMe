@@ -41,3 +41,22 @@ example
 # generated native folders
 /ios
 /android
+# @generated expo skills start
+.claude/skills/expo-sqlite
+# @generated expo skills end
+
+# Windows
+Thumbs.db
+desktop.ini
+
+# env / secrets
+.env
+.env.*
+!.env.example
+credentials.json
+
+# build artefacts
+*.ipa
+*.apk
+*.aab
+coverage/
