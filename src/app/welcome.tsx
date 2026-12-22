@@ -64,7 +64,7 @@ export default function Welcome() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background, paddingHorizontal: spacing.xl },
-  mosaic: { flex: 1, flexDirection: 'row', gap: spacing.md, paddingTop: spacing.lg, overflow: 'hidden' },
+  mosaic: { flex: 1, flexDirection: 'row', gap: spacing.md, paddingTop: spacing.lg },
   column: { flex: 1, gap: spacing.md },
   offsetColumn: { marginTop: spacing.xxxl },
   tile: {
@@ -73,8 +73,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  tall: { height: 220 },
-  short: { height: 150 },
+  tall: { flex: 3, minHeight: 150 },
+  short: { flex: 2, minHeight: 110 },
   copy: { gap: spacing.sm, paddingTop: spacing.xl },
   actions: { gap: spacing.md, paddingVertical: spacing.xl },
 });

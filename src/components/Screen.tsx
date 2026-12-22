@@ -30,6 +30,6 @@ export function Screen({ children, scroll = true, edges = ['top'], padded = true
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
   fill: { flex: 1 },
-  scroll: { flexGrow: 1, paddingBottom: spacing.xxxl * 2 },
+  scroll: { flexGrow: 1, paddingBottom: spacing.xxl },
   padded: { flexGrow: 1, paddingHorizontal: spacing.xl, paddingTop: spacing.lg },
 });

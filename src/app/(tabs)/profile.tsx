@@ -31,7 +31,7 @@ export default function Profile() {
 
       <View style={styles.section}>
         <Row label="App version" value={version} />
-        <Row label="Storage" value="On device" />
+        <Row label="Storage" value="On device" last />
       </View>
 
       <Button
@@ -46,9 +46,9 @@ export default function Profile() {
   );
 }
 
-function Row({ label, value }: { label: string; value: string }) {
+function Row({ label, value, last }: { label: string; value: string; last?: boolean }) {
   return (
-    <View style={styles.row}>
+    <View style={[styles.row, last && styles.lastRow]}>
       <AppText variant="body">{label}</AppText>
       <AppText variant="body" color="textMuted">
         {value}
@@ -81,6 +81,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceRaised,
     borderWidth: StyleSheet.hairlineWidth,
     borderColor: colors.border,
+    overflow: 'hidden',
   },
   row: {
     flexDirection: 'row',
@@ -90,4 +91,5 @@ const styles = StyleSheet.create({
     borderBottomWidth: StyleSheet.hairlineWidth,
     borderBottomColor: colors.border,
   },
+  lastRow: { borderBottomWidth: 0 },
 });

@@ -26,7 +26,7 @@ ESLint (eslint-config-expo) + Prettier.
 
 ```bash
 npm start            # PC and iPhone on the same Wi-Fi
-npx expo start --tunnel   # if they are on different networks
+npm run start:tunnel     # any network: ngrok tunnel, no Expo login needed
 ```
 
 Scan the QR code with the iPhone Camera app; it opens in Expo Go. Code changes reload live.
@@ -37,6 +37,7 @@ See [docs/ios-setup.md](docs/ios-setup.md) for what each Apple account tier allo
 | Command | What it does | Requirements |
 |---|---|---|
 | `npm start` | Metro dev server for Expo Go | none |
+| `npm run start:tunnel` | Expo Go via ngrok tunnel (`expo start --tunnel ngrok --go`) | none |
 | `npm run web` | Browser preview | none |
 | `npm run typecheck` | `tsc --noEmit` | none |
 | `npm run lint` | ESLint | none |

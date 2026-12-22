@@ -1,5 +1,16 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Web preview: bottom tab bar via headless tabs (`(tabs)/_layout.web.tsx`), so headers are no longer covered.
+- Profile: last settings row divider no longer overflows the rounded card.
+- Welcome: garment mosaic fills tall screens instead of leaving an empty gap.
+- Reduced extra bottom padding; iOS native tabs already inset the first ScrollView.
+
+### Added
+- `npm run start:tunnel` (ngrok tunnel, no Expo login) and `@expo/ngrok` dev dependency.
+
 ## [0.1.0] - 2026-12-22
 
 ### Added

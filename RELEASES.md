@@ -17,6 +17,5 @@
   five-tab native navigation (Home, My Closet, AI Stylist, Saved, Profile), honest empty states, EAS profiles,
   npm scripts, docs.
 - Tests: `npm run check`: typecheck, lint, 9 Jest tests passing; `expo-doctor` 20/20; iOS bundle export succeeds.
-- Known issues: on web only, the tab bar renders at the top and overlaps page headers (native iOS/Android use a
-  bottom bar).
+- Known issues: none open (web tab-bar overlap fixed after release; see CHANGELOG Unreleased).
 - Download URL: none. Install path: Expo Go (see docs/ios-setup.md).
