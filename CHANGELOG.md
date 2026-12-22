@@ -1,6 +1,23 @@
 # Changelog
 
-## [Unreleased]
+## [0.2.0] - 2026-12-23
+
+### Added
+- SQLite database with transactional, versioned migrations (v1: `users`, `user_preferences`) and a profile
+  repository; tests run the real SQL against in-memory SQLite.
+- `AuthenticationProvider` with a Supabase implementation (sign up with email confirmation, sign in, sign out,
+  6-digit-code password recovery) that is enabled only when Supabase keys are configured; guest-only otherwise.
+- Session store v2: guest/account modes, resumable guest profile, per-user onboarding state, cloud-session watcher.
+- Onboarding (6 skippable steps): name, aesthetics (and "not for me"), colours, clothing/fit/outfit types,
+  occasions/seasons, optional sizes.
+- Screens: sign up, sign in, forgot password, onboarding, style preferences editor, settings
+  (sign out / leave guest mode, delete on-device data); profile tab shows name and style.
+- Personalised home greeting. Components: TextField, Chip, FormScreen, FormMessage, TextLink, ListRow.
+
+### Changed
+- Persisted 0.1 guest sessions (no user id) restart at Welcome once.
+
+## [0.1.1] - 2026-12-22
 
 ### Fixed
 - Web preview: bottom tab bar via headless tabs (`(tabs)/_layout.web.tsx`), so headers are no longer covered.

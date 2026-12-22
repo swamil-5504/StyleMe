@@ -17,27 +17,35 @@
 | Theme | `src/theme` | Design tokens |
 | State | `src/store` | Zustand stores (session, UI state); TanStack Query for async data |
 | Services | `src/services` | Storage, sync, auth adapters |
-| Database (v0.3) | `src/database` | Schema, migrations, repositories |
+| Database | `src/database` | Connection, migrations, repositories (see docs/database.md) |
 | ML (v0.4+) | `src/ml` | Segmentation, classification, embeddings, recommendations |
 
 ## Interfaces (introduced in the phase that needs them)
 
-`AuthenticationProvider` (v0.2), `WardrobeRepository` (v0.3), `ImageProcessor` (v0.4),
+`AuthenticationProvider` (v0.2, implemented), `WardrobeRepository` (v0.3), `ImageProcessor` (v0.4),
 `ClothingClassifier` (v0.5), `OutfitRecommendationEngine` (v0.6), `CloudSyncProvider` (v0.7).
 
-## Navigation (v0.1)
+## Navigation (v0.2)
 
 ```
-/            entry gate → /welcome (no session) or /home
-/welcome     onboarding entry (guest mode)
-(tabs)       /home · /closet · /stylist · /saved · /profile   (native tab bar)
+/                    entry gate → /welcome, /onboarding or /home
+signed out:          /welcome · /sign-up · /sign-in · /forgot-password      (src/app/(auth))
+needs onboarding:    /onboarding (6 skippable steps)
+in app:              (tabs) /home · /closet · /stylist · /saved · /profile, plus /preferences, /settings
 ```
 
-## Session
+Access is enforced with `Stack.Protected` guards in `src/app/_layout.tsx`, driven by `routeAccess()`.
 
-`useSessionStore` (Zustand + persist) stores the session mode in `expo-sqlite/kv-store` on native and
-`localStorage` on web. `useSessionHydrated()` gates the first redirect so the splash screen stays up until the
-stored session has been read.
+## Session and authentication
+
+- `useSessionStore` (Zustand + persist, `expo-sqlite/kv-store` on native, `localStorage` on web) holds
+  `mode` (none/guest/account), `userId`, `email`, the reusable `guestId` and which users finished onboarding.
+- `AuthenticationProvider` (`src/features/auth/types.ts`) has two implementations: Supabase
+  (`supabaseAuthProvider.ts`) when `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` are set,
+  otherwise `notConfiguredAuthProvider` (guest-only build).
+- `src/features/auth/session.ts` orchestrates provider, SQLite user row and store. `watchAuthSession()` signs the
+  device out if the cloud session expires or is revoked.
+- Password recovery uses a 6-digit emailed code (works in Expo Go without deep links). See docs/supabase-setup.md.
 
 ## Background removal: constraint and options
 

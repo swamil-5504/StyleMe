@@ -1,12 +1,16 @@
 import { router } from 'expo-router';
+import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import Animated, { FadeInDown } from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
+import { FormMessage } from '@/components/FormMessage';
 import { GarmentGlyph, type GarmentKind } from '@/components/illustrations/GarmentGlyph';
-import { useSessionStore } from '@/store/sessionStore';
+import { TextLink } from '@/components/TextLink';
+import { isSupabaseConfigured } from '@/features/auth/config';
+import { startGuestSession } from '@/features/auth/session';
 import { colors, radius, spacing } from '@/theme/tokens';
 
 const tiles: { kind: GarmentKind; tall?: boolean }[] = [
@@ -17,7 +21,22 @@ const tiles: { kind: GarmentKind; tall?: boolean }[] = [
 ];
 
 export default function Welcome() {
-  const continueAsGuest = useSessionStore((s) => s.continueAsGuest);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function continueAsGuest() {
+    setBusy(true);
+    setError(null);
+    try {
+      await startGuestSession();
+      router.replace('/'); // the entry gate picks onboarding or home
+    } catch (e) {
+      console.warn('[welcome] could not start guest session', e);
+      setError('Could not prepare on-device storage. Please try again.');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
     <SafeAreaView style={styles.root}>
@@ -47,16 +66,21 @@ export default function Welcome() {
       </Animated.View>
 
       <Animated.View entering={FadeInDown.delay(300).duration(600)} style={styles.actions}>
-        <Button
-          label="Start as guest"
-          onPress={() => {
-            continueAsGuest();
-            router.replace('/home');
-          }}
-        />
-        <AppText variant="caption" color="textMuted" align="center">
-          Guest mode keeps everything on this device. Accounts arrive in v0.2.
-        </AppText>
+        <FormMessage tone="error" message={error} />
+        {isSupabaseConfigured ? (
+          <>
+            <Button label="Create account" onPress={() => router.push('/sign-up')} />
+            <Button label="Continue as guest" variant="secondary" loading={busy} onPress={continueAsGuest} />
+            <TextLink label="I already have an account" onPress={() => router.push('/sign-in')} />
+          </>
+        ) : (
+          <>
+            <Button label="Continue as guest" loading={busy} onPress={continueAsGuest} />
+            <AppText variant="caption" color="textMuted" align="center">
+              Email sign-in isn&apos;t set up in this build. Guest mode keeps everything on this device.
+            </AppText>
+          </>
+        )}
       </Animated.View>
     </SafeAreaView>
   );
@@ -76,5 +100,5 @@ const styles = StyleSheet.create({
   tall: { flex: 3, minHeight: 150 },
   short: { flex: 2, minHeight: 110 },
   copy: { gap: spacing.sm, paddingTop: spacing.xl },
-  actions: { gap: spacing.md, paddingVertical: spacing.xl },
+  actions: { gap: spacing.sm, paddingVertical: spacing.lg },
 });

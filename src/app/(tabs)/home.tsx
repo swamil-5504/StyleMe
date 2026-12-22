@@ -6,17 +6,21 @@ import { EmptyState } from '@/components/EmptyState';
 import { GarmentGlyph } from '@/components/illustrations/GarmentGlyph';
 import { Screen } from '@/components/Screen';
 import { ShortcutCard } from '@/components/ShortcutCard';
+import { useProfile } from '@/features/profile/useProfile';
 import { colors, radius, spacing } from '@/theme/tokens';
 import { greetingFor } from '@/utils/greeting';
 
 export default function Home() {
+  const { data: profile } = useProfile();
+  const name = profile?.user.displayName;
+  const greeting = greetingFor(new Date());
   return (
     <Screen>
       <View style={styles.header}>
         <AppText variant="overline" color="textMuted">
           {new Date().toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}
         </AppText>
-        <AppText variant="display">{greetingFor(new Date())}</AppText>
+        <AppText variant="display">{name ? `${greeting},\n${name}` : greeting}</AppText>
       </View>
 
       <View style={styles.todayCard}>

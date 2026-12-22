@@ -3,7 +3,7 @@
 AI-powered digital wardrobe and personal stylist. Photograph the clothes you own; StyleMe builds a clean digital
 closet and recommends outfits **only from items you actually own**.
 
-Current release: **v0.1.0 — Foundation** (see [RELEASES.md](RELEASES.md) and [BUILD_STATUS.md](BUILD_STATUS.md)).
+Current release: **v0.2.0 — Authentication & onboarding** (see [RELEASES.md](RELEASES.md) and [BUILD_STATUS.md](BUILD_STATUS.md)).
 
 ## Stack
 
@@ -34,6 +34,14 @@ Expo Go on the iPhone (required for physical iPhones). Then scan the QR code wit
 Expo Go. Code changes reload live.
 See [docs/ios-setup.md](docs/ios-setup.md) for what each Apple account tier allows.
 
+## Optional: email accounts
+
+Guest mode needs no setup. To enable sign-up/sign-in, create a free Supabase project and put its URL and
+publishable key in `.env.local` (see `.env.example` and [docs/supabase-setup.md](docs/supabase-setup.md)).
+
+Typed routes are generated into `.expo/types` the first time you run `npm start`; run it once after cloning
+before `npm run typecheck`.
+
 ## Scripts
 
 | Command | What it does | Requirements |
@@ -60,6 +68,8 @@ src/app/          Expo Router screens (every file is a route)
 src/components/   Reusable UI components
 src/theme/        Design tokens (colours, type, spacing)
 src/store/        Zustand stores
+src/features/     Feature logic (auth, profile, onboarding)
+src/database/     SQLite connection, migrations, repositories
 src/services/     Platform services (storage, later image processing, sync)
 src/utils/        Pure helpers
 tests/            Jest tests
@@ -70,6 +80,8 @@ scripts/          Asset generation scripts
 ## Documentation
 
 - [docs/architecture.md](docs/architecture.md): architecture, layers, roadmap
+- [docs/database.md](docs/database.md): SQLite schema, migrations, repositories
+- [docs/supabase-setup.md](docs/supabase-setup.md): optional email accounts
 - [docs/ios-setup.md](docs/ios-setup.md): installing on iPhone, Apple account options
 - [docs/android-setup.md](docs/android-setup.md): Android builds
 - [CHANGELOG.md](CHANGELOG.md), [RELEASES.md](RELEASES.md), [BUILD_STATUS.md](BUILD_STATUS.md)

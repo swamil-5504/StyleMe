@@ -3,12 +3,26 @@
 | Version | Phase | Status | Install |
 |---|---|---|---|
 | 0.1.0 | Foundation | Completed (Expo Go) | `npm start`, then scan with Expo Go; no signed iOS binary (no paid Apple account) |
-| 0.2.0 | Authentication | Pending | — |
+| 0.2.0 | Authentication | Completed (Expo Go) | `npx expo start --tunnel`, scan with Expo Go; no signed iOS binary (no paid Apple account) |
 | 0.3.0 | Digital Closet | Pending | — |
 | 0.4.0 | Image Processing | Pending | — |
 | 0.5.0 | Clothing Intelligence | Pending | — |
 | 0.6.0 | AI Stylist | Pending | — |
 | 0.7.0 | Complete MVP | Pending | — |
+
+## 0.2.0 — Authentication & onboarding (2026-12-23)
+
+- Build number: none (Expo Go; EAS iOS device builds need an Apple Developer Program membership).
+- Features: SQLite with migrations; guest mode with a resumable on-device profile; optional Supabase email accounts
+  (sign up, sign in, sign out, code-based password reset); 6-step skippable onboarding; style preferences editor;
+  settings with sign out / leave guest mode / delete on-device data; personalised home greeting.
+- Tests: typecheck, lint, 37 Jest tests (including real-SQL repository and migration tests) passing;
+  `expo-doctor` 20/20; iOS bundle export succeeds; guest flow driven end to end in an iPhone-sized (390x844)
+  browser preview: onboarding → home → profile → preferences → leave and resume guest → delete data.
+- Not verified yet: email accounts against a real Supabase project (needs your project keys; see
+  docs/supabase-setup.md); physical iPhone run of 0.2.
+- Known issues: existing 0.1 guest sessions return to Welcome once (they had no user id).
+- Download URL: none. Install path: Expo Go (docs/ios-setup.md).
 
 ## 0.1.0 — Foundation (2026-12-22)
 

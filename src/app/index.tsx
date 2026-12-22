@@ -1,11 +1,13 @@
 import { Redirect } from 'expo-router';
 
-import { useSessionHydrated, useSessionStore } from '@/store/sessionStore';
+import { useRouteAccess, useSessionHydrated } from '@/store/sessionStore';
 
-/** Entry gate: routes to the tabs when a session exists, otherwise to the welcome screen. */
+/** Entry gate: sends the user to welcome, onboarding or home depending on the session. */
 export default function Index() {
   const hydrated = useSessionHydrated();
-  const mode = useSessionStore((s) => s.mode);
+  const access = useRouteAccess();
   if (!hydrated) return null;
-  return <Redirect href={mode === 'none' ? '/welcome' : '/home'} />;
+  if (access === 'signed-out') return <Redirect href="/welcome" />;
+  if (access === 'onboarding') return <Redirect href="/onboarding" />;
+  return <Redirect href="/home" />;
 }
