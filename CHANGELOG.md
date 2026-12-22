@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.3.0] - 2026-12-23
+
+### Added
+- Database migration v2: `clothing_items` (attributes, image paths, favourite, constraints, indexes) and
+  `processing_jobs`; `WardrobeRepository` with every query scoped to the signed-in user.
+- Image ingest service: validates the photo, applies EXIF orientation, re-encodes as JPEG (max 2048 px) and makes a
+  512 px thumbnail, stored under the app's documents folder; files are removed when items are deleted.
+- Add clothing: camera screen and multi-select photo library (up to 10), per-photo details form with a required
+  category and optional colours, pattern, material, fit, sleeves, formality, seasons, style, detail and tags.
+- Closet: 2-column grid, search, category tabs, filter sheet, sort, favourites, multi-select bulk favourite/delete,
+  empty state; item detail, edit, replace photo, delete.
+- Home: recently added items and wardrobe statistics (pieces, tops, bottoms, shoes, most common colours).
+
+### Changed
+- Delete on-device data now also removes clothing photos.
+
+### Fixed
+- Dev server crash ("EINVAL: invalid argument, readlink") caused by OneDrive cloud placeholders; see README.
+
+
 ## [0.2.0] - 2026-12-23
 
 ### Added

@@ -15,6 +15,7 @@ import { createTestDatabase } from './helpers/nodeSqlite';
 jest.mock('@/services/storage/keyValueStore', () => ({
   keyValueStore: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
 }));
+jest.mock('@/services/images/imageStore', () => ({ deleteImageFiles: jest.fn() }));
 jest.mock('expo-crypto', () => ({ randomUUID: jest.fn(() => 'uuid-1') }));
 
 let mockDb: ReturnType<typeof createTestDatabase>;

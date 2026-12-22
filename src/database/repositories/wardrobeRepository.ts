@@ -1,0 +1,264 @@
+import type { Database } from '@/database/types';
+import type { ClothingItem, ValidDraft } from '@/features/wardrobe/model';
+
+/** Image files for an item, as paths relative to the app's document directory. */
+export type ItemImages = {
+  originalPath: string;
+  thumbnailPath: string | null;
+  transparentPath?: string | null;
+  previewPath?: string | null;
+  width: number | null;
+  height: number | null;
+};
+
+type ItemRow = {
+  id: string;
+  user_id: string;
+  name: string;
+  category: string;
+  subcategory: string | null;
+  primary_color: string | null;
+  secondary_colors: string;
+  pattern: string | null;
+  material: string | null;
+  fit: string | null;
+  sleeve_length: string | null;
+  season: string;
+  style_tags: string;
+  tags: string;
+  formality_score: number | null;
+  classification_confidence: number | null;
+  original_image_path: string;
+  transparent_image_path: string | null;
+  preview_image_path: string | null;
+  thumbnail_path: string | null;
+  image_width: number | null;
+  image_height: number | null;
+  is_favorite: number;
+  created_at: string;
+  updated_at: string;
+};
+
+function list(text: string): string[] {
+  try {
+    const v: unknown = JSON.parse(text);
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function toItem(r: ItemRow): ClothingItem {
+  return {
+    id: r.id,
+    userId: r.user_id,
+    name: r.name,
+    category: r.category,
+    subcategory: r.subcategory,
+    primaryColor: r.primary_color,
+    secondaryColors: list(r.secondary_colors),
+    pattern: r.pattern,
+    material: r.material,
+    fit: r.fit,
+    sleeveLength: r.sleeve_length,
+    seasons: list(r.season),
+    styleTags: list(r.style_tags),
+    tags: list(r.tags),
+    formality: r.formality_score,
+    classificationConfidence: r.classification_confidence,
+    originalImagePath: r.original_image_path,
+    transparentImagePath: r.transparent_image_path,
+    previewImagePath: r.preview_image_path,
+    thumbnailPath: r.thumbnail_path,
+    imageWidth: r.image_width,
+    imageHeight: r.image_height,
+    isFavorite: r.is_favorite === 1,
+    createdAt: r.created_at,
+    updatedAt: r.updated_at,
+  };
+}
+
+export function imagePathsOf(
+  item: Pick<ClothingItem, 'originalImagePath' | 'thumbnailPath' | 'transparentImagePath' | 'previewImagePath'>,
+): string[] {
+  return [item.originalImagePath, item.thumbnailPath, item.transparentImagePath, item.previewImagePath].filter(
+    (p): p is string => !!p,
+  );
+}
+
+const NOW = `strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`;
+const placeholders = (n: number) => Array.from({ length: n }, () => '?').join(', ');
+
+/** Every query is scoped to a user id, so one user's session can never read or change another's items. */
+export function createWardrobeRepository(db: Database) {
+  async function getItem(userId: string, id: string): Promise<ClothingItem | null> {
+    const row = await db.getFirstAsync<ItemRow>(
+      'SELECT * FROM clothing_items WHERE id = ? AND user_id = ?',
+      id,
+      userId,
+    );
+    return row ? toItem(row) : null;
+  }
+
+  async function itemsByIds(userId: string, ids: string[]): Promise<ClothingItem[]> {
+    if (ids.length === 0) return [];
+    const rows = await db.getAllAsync<ItemRow>(
+      `SELECT * FROM clothing_items WHERE user_id = ? AND id IN (${placeholders(ids.length)})`,
+      userId,
+      ...ids,
+    );
+    return rows.map(toItem);
+  }
+
+  return {
+    getItem,
+
+    async listItems(userId: string): Promise<ClothingItem[]> {
+      const rows = await db.getAllAsync<ItemRow>(
+        'SELECT * FROM clothing_items WHERE user_id = ? ORDER BY created_at DESC, id',
+        userId,
+      );
+      return rows.map(toItem);
+    },
+
+    /** Inserts the item and its completed ingestion job in one transaction. */
+    async createItem(
+      userId: string,
+      id: string,
+      draft: ValidDraft,
+      images: ItemImages,
+      jobId: string,
+    ): Promise<ClothingItem> {
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `INSERT INTO clothing_items (
+             id, user_id, name, category, subcategory, primary_color, secondary_colors, pattern, material, fit,
+             sleeve_length, season, style_tags, tags, formality_score, original_image_path, transparent_image_path,
+             preview_image_path, thumbnail_path, image_width, image_height
+           ) VALUES (${placeholders(21)})`,
+          id,
+          userId,
+          draft.name,
+          draft.category,
+          draft.subcategory,
+          draft.primaryColor,
+          JSON.stringify(draft.secondaryColors),
+          draft.pattern,
+          draft.material,
+          draft.fit,
+          draft.sleeveLength,
+          JSON.stringify(draft.seasons),
+          JSON.stringify(draft.styleTags),
+          JSON.stringify(draft.tags),
+          draft.formality,
+          images.originalPath,
+          images.transparentPath ?? null,
+          images.previewPath ?? null,
+          images.thumbnailPath,
+          images.width,
+          images.height,
+        );
+        await db.runAsync(
+          `INSERT INTO processing_jobs (id, clothing_item_id, status, processing_stage) VALUES (?, ?, 'completed', 'ingest')`,
+          jobId,
+          id,
+        );
+      });
+      const created = await getItem(userId, id);
+      if (!created) throw new Error('Item was not saved');
+      return created;
+    },
+
+    async updateItem(userId: string, id: string, draft: ValidDraft): Promise<ClothingItem> {
+      const result = await db.runAsync(
+        `UPDATE clothing_items SET
+           name = ?, category = ?, subcategory = ?, primary_color = ?, secondary_colors = ?, pattern = ?,
+           material = ?, fit = ?, sleeve_length = ?, season = ?, style_tags = ?, tags = ?, formality_score = ?,
+           updated_at = ${NOW}
+         WHERE id = ? AND user_id = ?`,
+        draft.name,
+        draft.category,
+        draft.subcategory,
+        draft.primaryColor,
+        JSON.stringify(draft.secondaryColors),
+        draft.pattern,
+        draft.material,
+        draft.fit,
+        draft.sleeveLength,
+        JSON.stringify(draft.seasons),
+        JSON.stringify(draft.styleTags),
+        JSON.stringify(draft.tags),
+        draft.formality,
+        id,
+        userId,
+      );
+      if (result.changes === 0) throw new Error('Item not found');
+      const updated = await getItem(userId, id);
+      if (!updated) throw new Error('Item not found');
+      return updated;
+    },
+
+    /** Points the item at new image files. Returns the previous paths so the caller can delete those files. */
+    async replaceImages(userId: string, id: string, images: ItemImages, jobId: string): Promise<string[]> {
+      const before = await getItem(userId, id);
+      if (!before) throw new Error('Item not found');
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `UPDATE clothing_items SET original_image_path = ?, thumbnail_path = ?, transparent_image_path = ?,
+             preview_image_path = ?, image_width = ?, image_height = ?, updated_at = ${NOW}
+           WHERE id = ? AND user_id = ?`,
+          images.originalPath,
+          images.thumbnailPath,
+          images.transparentPath ?? null,
+          images.previewPath ?? null,
+          images.width,
+          images.height,
+          id,
+          userId,
+        );
+        await db.runAsync(
+          `INSERT INTO processing_jobs (id, clothing_item_id, status, processing_stage) VALUES (?, ?, 'completed', 'ingest')`,
+          jobId,
+          id,
+        );
+      });
+      const next = new Set([images.originalPath, images.thumbnailPath, images.transparentPath, images.previewPath]);
+      return imagePathsOf(before).filter((p) => !next.has(p));
+    },
+
+    async setFavorite(userId: string, ids: string[], favorite: boolean): Promise<void> {
+      if (ids.length === 0) return;
+      await db.runAsync(
+        `UPDATE clothing_items SET is_favorite = ?, updated_at = ${NOW}
+         WHERE user_id = ? AND id IN (${placeholders(ids.length)})`,
+        favorite ? 1 : 0,
+        userId,
+        ...ids,
+      );
+    },
+
+    /**
+     * Deletes items (their processing jobs cascade) in one transaction.
+     * Returns the image paths of the deleted items for file cleanup.
+     */
+    async deleteItems(userId: string, ids: string[]): Promise<string[]> {
+      const items = await itemsByIds(userId, ids);
+      if (items.length === 0) return [];
+      await db.withTransactionAsync(async () => {
+        await db.runAsync(
+          `DELETE FROM clothing_items WHERE user_id = ? AND id IN (${placeholders(items.length)})`,
+          userId,
+          ...items.map((i) => i.id),
+        );
+      });
+      return items.flatMap(imagePathsOf);
+    },
+
+    /** All image paths owned by a user (used when deleting their on-device data). */
+    async allImagePaths(userId: string): Promise<string[]> {
+      return (await this.listItems(userId)).flatMap(imagePathsOf);
+    },
+  };
+}
+
+export type WardrobeRepository = ReturnType<typeof createWardrobeRepository>;

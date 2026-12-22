@@ -37,6 +37,52 @@ export const migrations: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    name: 'wardrobe',
+    sql: `
+      CREATE TABLE clothing_items (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 60),
+        category TEXT NOT NULL,
+        subcategory TEXT,
+        primary_color TEXT,
+        secondary_colors TEXT NOT NULL DEFAULT '[]',
+        pattern TEXT,
+        material TEXT,
+        fit TEXT,
+        sleeve_length TEXT,
+        season TEXT NOT NULL DEFAULT '[]',
+        style_tags TEXT NOT NULL DEFAULT '[]',
+        tags TEXT NOT NULL DEFAULT '[]',
+        formality_score INTEGER CHECK (formality_score BETWEEN 1 AND 5),
+        classification_confidence REAL CHECK (classification_confidence BETWEEN 0 AND 1),
+        original_image_path TEXT NOT NULL,
+        transparent_image_path TEXT,
+        preview_image_path TEXT,
+        thumbnail_path TEXT,
+        image_width INTEGER,
+        image_height INTEGER,
+        is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT ${now},
+        updated_at TEXT NOT NULL DEFAULT ${now}
+      );
+      CREATE INDEX idx_clothing_user_created ON clothing_items (user_id, created_at DESC);
+      CREATE INDEX idx_clothing_user_category ON clothing_items (user_id, category);
+
+      CREATE TABLE processing_jobs (
+        id TEXT PRIMARY KEY NOT NULL,
+        clothing_item_id TEXT NOT NULL REFERENCES clothing_items (id) ON DELETE CASCADE,
+        status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'completed', 'failed')),
+        processing_stage TEXT NOT NULL,
+        error_message TEXT,
+        created_at TEXT NOT NULL DEFAULT ${now},
+        updated_at TEXT NOT NULL DEFAULT ${now}
+      );
+      CREATE INDEX idx_processing_jobs_item ON processing_jobs (clothing_item_id);
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations[migrations.length - 1].version;

@@ -1,7 +1,7 @@
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useState } from 'react';
-import { Alert, Platform, ScrollView, StyleSheet } from 'react-native';
+import { ScrollView, StyleSheet } from 'react-native';
 
 import { FormMessage } from '@/components/FormMessage';
 import { ListRow, ListSection } from '@/components/ListRow';
@@ -9,17 +9,7 @@ import { isSupabaseConfigured } from '@/features/auth/config';
 import { deleteLocalDataAndSignOut, signOut } from '@/features/auth/session';
 import { useSessionStore } from '@/store/sessionStore';
 import { colors, spacing } from '@/theme/tokens';
-
-function confirm(title: string, message: string, action: string, onConfirm: () => void) {
-  if (Platform.OS === 'web') {
-    if (globalThis.confirm?.(`${title}\n\n${message}`)) onConfirm();
-    return;
-  }
-  Alert.alert(title, message, [
-    { text: 'Cancel', style: 'cancel' },
-    { text: action, style: 'destructive', onPress: onConfirm },
-  ]);
-}
+import { confirmDestructive as confirm } from '@/utils/dialogs';
 
 export default function Settings() {
   const { mode, email } = useSessionStore();

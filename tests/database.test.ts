@@ -95,3 +95,126 @@ describe('profileRepository', () => {
     await expect(repo.ensureUser({ id: 'b', email: 'same@x.io', isGuest: false })).rejects.toThrow();
   });
 });
+
+describe('wardrobeRepository', () => {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { createWardrobeRepository } = require('@/database/repositories/wardrobeRepository');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { validateDraft, EMPTY_DRAFT } = require('@/features/wardrobe/model');
+
+  const draft = (overrides = {}) => {
+    const r = validateDraft({ ...EMPTY_DRAFT, category: 'tshirt', primaryColor: 'navy', ...overrides });
+    if (!r.ok) throw new Error('invalid draft');
+    return r.value;
+  };
+  const images = (id: string) => ({
+    originalPath: `wardrobe/${id}/original.jpg`,
+    thumbnailPath: `wardrobe/${id}/thumb.jpg`,
+    width: 800,
+    height: 1000,
+  });
+
+  async function setup() {
+    const db = await freshDb();
+    const profiles = createProfileRepository(db);
+    await profiles.ensureUser({ id: 'u1', email: null, isGuest: true });
+    await profiles.ensureUser({ id: 'u2', email: null, isGuest: true });
+    return { db, repo: createWardrobeRepository(db), profiles };
+  }
+
+  it('creates items with a completed ingestion job and reads them back', async () => {
+    const { db, repo } = await setup();
+    const item = await repo.createItem('u1', 'c1', draft({ seasons: ['winter'], tags: ['gift'] }), images('c1'), 'j1');
+    expect(item).toMatchObject({
+      id: 'c1',
+      name: 'Navy t-shirt',
+      seasons: ['winter'],
+      tags: ['gift'],
+      isFavorite: false,
+    });
+    const job = await db.getFirstAsync<{ status: string }>(
+      'SELECT status FROM processing_jobs WHERE clothing_item_id = ?',
+      'c1',
+    );
+    expect(job?.status).toBe('completed');
+    expect((await repo.listItems('u1')).map((i: { id: string }) => i.id)).toEqual(['c1']);
+  });
+
+  it('scopes every operation to the owning user', async () => {
+    const { repo } = await setup();
+    await repo.createItem('u1', 'c1', draft(), images('c1'), 'j1');
+    expect(await repo.getItem('u2', 'c1')).toBeNull();
+    expect(await repo.listItems('u2')).toEqual([]);
+    await expect(repo.updateItem('u2', 'c1', draft({ name: 'stolen' }))).rejects.toThrow();
+    expect(await repo.deleteItems('u2', ['c1'])).toEqual([]);
+    expect(await repo.getItem('u1', 'c1')).not.toBeNull();
+  });
+
+  it('updates attributes and favourites', async () => {
+    const { repo } = await setup();
+    await repo.createItem('u1', 'c1', draft(), images('c1'), 'j1');
+    const updated = await repo.updateItem('u1', 'c1', draft({ name: 'Weekend tee', category: 'polo' }));
+    expect(updated).toMatchObject({ name: 'Weekend tee', category: 'polo' });
+    await repo.setFavorite('u1', ['c1'], true);
+    expect((await repo.getItem('u1', 'c1')).isFavorite).toBe(true);
+  });
+
+  it('replaces images and returns the old paths for cleanup', async () => {
+    const { repo } = await setup();
+    await repo.createItem('u1', 'c1', draft(), images('c1'), 'j1');
+    const old = await repo.replaceImages('u1', 'c1', { ...images('c1-v2') }, 'j2');
+    expect(old.sort()).toEqual(['wardrobe/c1/original.jpg', 'wardrobe/c1/thumb.jpg']);
+    expect((await repo.getItem('u1', 'c1')).originalImagePath).toBe('wardrobe/c1-v2/original.jpg');
+  });
+
+  it('bulk deletes items, cascades jobs and returns image paths', async () => {
+    const { db, repo } = await setup();
+    await repo.createItem('u1', 'c1', draft(), images('c1'), 'j1');
+    await repo.createItem('u1', 'c2', draft(), images('c2'), 'j2');
+    const paths = await repo.deleteItems('u1', ['c1', 'c2', 'missing']);
+    expect(paths).toHaveLength(4);
+    expect(await repo.listItems('u1')).toEqual([]);
+    const jobs = await db.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM processing_jobs');
+    expect(jobs?.n).toBe(0);
+  });
+
+  it('deleting a user removes their wardrobe', async () => {
+    const { repo, profiles } = await setup();
+    await repo.createItem('u1', 'c1', draft(), images('c1'), 'j1');
+    await profiles.deleteUser('u1');
+    expect(await repo.listItems('u1')).toEqual([]);
+  });
+
+  it('rejects invalid rows at the database level', async () => {
+    const { db } = await setup();
+    await expect(
+      db.runAsync(
+        `INSERT INTO clothing_items (id, user_id, name, category, original_image_path, formality_score)
+         VALUES ('x', 'u1', 'X', 'tshirt', 'p', 9)`,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      db.runAsync(
+        `INSERT INTO clothing_items (id, user_id, name, category, original_image_path) VALUES ('y', 'nobody', 'Y', 'tshirt', 'p')`,
+      ),
+    ).rejects.toThrow();
+  });
+});
+
+describe('migration from v1 keeps existing data', () => {
+  it('upgrades a v1 database without losing users', async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { migrations } = require('@/database/migrations');
+    const db = createTestDatabase();
+    await db.execAsync(migrations[0].sql);
+    await db.execAsync('PRAGMA user_version = 1');
+    await db.runAsync(`INSERT INTO users (id, display_name) VALUES ('old', 'Old guest')`);
+    await migrateDatabase(db as unknown as MigratableDatabase);
+    const user = await db.getFirstAsync<{ display_name: string }>('SELECT display_name FROM users WHERE id = ?', 'old');
+    expect(user?.display_name).toBe('Old guest');
+    const tables = await db.getAllAsync<{ name: string }>(
+      `SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name`,
+    );
+    expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(['clothing_items', 'processing_jobs']));
+  });
+});

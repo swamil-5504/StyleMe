@@ -2,8 +2,10 @@ import * as Crypto from 'expo-crypto';
 
 import { getDatabase } from '@/database/database';
 import { createProfileRepository } from '@/database/repositories/profileRepository';
+import { createWardrobeRepository } from '@/database/repositories/wardrobeRepository';
 import { authProvider } from '@/features/auth/provider';
 import type { AuthUser, SignUpResult } from '@/features/auth/types';
+import { deleteImageFiles } from '@/services/images/imageStore';
 import { useSessionStore } from '@/store/sessionStore';
 
 /**
@@ -72,12 +74,16 @@ export function watchAuthSession(): () => void {
 }
 
 /**
- * Deletes the current user's on-device data (profile, preferences and, from v0.3, wardrobe via cascades)
+ * Deletes the current user's on-device data (profile, preferences, wardrobe items and their photos)
  * and ends the session. Cloud accounts themselves are not deleted.
  */
 export async function deleteLocalDataAndSignOut(): Promise<void> {
   const { userId, mode } = useSessionStore.getState();
-  if (userId) await (await profiles()).deleteUser(userId);
+  if (userId) {
+    const paths = await createWardrobeRepository(await getDatabase()).allImagePaths(userId);
+    await (await profiles()).deleteUser(userId); // cascades to preferences, clothing items and jobs
+    deleteImageFiles(paths);
+  }
   if (mode === 'guest') useSessionStore.setState({ guestId: null });
   if (userId) {
     useSessionStore.setState((s) => {

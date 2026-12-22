@@ -22,7 +22,7 @@
 
 ## Interfaces (introduced in the phase that needs them)
 
-`AuthenticationProvider` (v0.2, implemented), `WardrobeRepository` (v0.3), `ImageProcessor` (v0.4),
+`AuthenticationProvider` (v0.2, implemented), `WardrobeRepository` (v0.3, implemented), `ImageProcessor` (v0.4),
 `ClothingClassifier` (v0.5), `OutfitRecommendationEngine` (v0.6), `CloudSyncProvider` (v0.7).
 
 ## Navigation (v0.2)
@@ -32,9 +32,19 @@
 signed out:          /welcome · /sign-up · /sign-in · /forgot-password      (src/app/(auth))
 needs onboarding:    /onboarding (6 skippable steps)
 in app:              (tabs) /home · /closet · /stylist · /saved · /profile, plus /preferences, /settings
+clothing (v0.3):     /clothing/add (sheet) · /clothing/camera · /clothing/new (modal, one photo at a time)
+                     /clothing/[id] · /clothing/[id]/edit · /clothing/filters (sheet)
 ```
 
 Access is enforced with `Stack.Protected` guards in `src/app/_layout.tsx`, driven by `routeAccess()`.
+
+## Wardrobe (v0.3)
+
+`src/features/wardrobe`: `catalog.ts` (categories, groups, colours, patterns…), `model.ts` (draft validation),
+`query.ts` (pure search/filter/sort/stats, unit tested), `useWardrobe.ts` (TanStack Query hooks over the
+repository), `stores.ts` (add queue and filters in Zustand). Photos go through `src/services/images/imageStore`
+(native: expo-image-manipulator + expo-file-system; web preview: canvas data URLs), which v0.4's
+`ImageProcessor` will extend with background removal.
 
 ## Session and authentication
 

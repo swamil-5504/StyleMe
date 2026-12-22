@@ -2,7 +2,7 @@
   "expo": {
     "name": "StyleMe",
     "slug": "styleme",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
     "scheme": "styleme",
@@ -40,7 +40,23 @@
         }
       ],
       "expo-sqlite",
-      "expo-secure-store"
+      "expo-secure-store",
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "StyleMe lets you choose photos of your clothes to add to your closet.",
+          "cameraPermission": "StyleMe uses the camera to photograph your clothes.",
+          "microphonePermission": false
+        }
+      ],
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "StyleMe uses the camera to photograph your clothes.",
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

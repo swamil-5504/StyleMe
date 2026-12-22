@@ -47,6 +47,24 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="preferences" options={stackedHeader} />
             <Stack.Screen name="settings" options={{ ...stackedHeader, title: 'Settings' }} />
+            <Stack.Screen
+              name="clothing/add"
+              options={{ presentation: 'formSheet', sheetAllowedDetents: [0.45, 0.6], sheetGrabberVisible: true }}
+            />
+            <Stack.Screen name="clothing/camera" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
+            <Stack.Screen
+              name="clothing/new"
+              options={{ ...stackedHeader, presentation: 'modal', title: 'Add details' }}
+            />
+            <Stack.Screen name="clothing/[id]/index" options={{ ...stackedHeader, title: '' }} />
+            <Stack.Screen
+              name="clothing/[id]/edit"
+              options={{ ...stackedHeader, presentation: 'modal', title: 'Edit details' }}
+            />
+            <Stack.Screen
+              name="clothing/filters"
+              options={{ presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true }}
+            />
           </Stack.Protected>
         </Stack>
       </GestureHandlerRootView>

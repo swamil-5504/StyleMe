@@ -39,6 +39,14 @@ See [docs/ios-setup.md](docs/ios-setup.md) for what each Apple account tier allo
 Guest mode needs no setup. To enable sign-up/sign-in, create a free Supabase project and put its URL and
 publishable key in `.env.local` (see `.env.example` and [docs/supabase-setup.md](docs/supabase-setup.md)).
 
+## Troubleshooting: project inside OneDrive
+
+If `npx expo start` fails with `EINVAL: invalid argument, readlink …`, OneDrive has turned some folders into cloud
+placeholders that Node mistakes for broken links. The reliable fix is to keep the project outside OneDrive, e.g.
+`git clone https://github.com/swamil-5504/StyleMe C:\dev\StyleMe`, then `npm install` there. Quick fix in place:
+delete the folder named in the error and restore it (`git checkout -- <folder>` for source folders, or delete
+`node_modules` and run `npm install`).
+
 Typed routes are generated into `.expo/types` the first time you run `npm start`; run it once after cloning
 before `npm run typecheck`.
 
