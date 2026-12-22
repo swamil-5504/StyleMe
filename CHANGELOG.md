@@ -9,7 +9,8 @@
 - Reduced extra bottom padding; iOS native tabs already inset the first ScrollView.
 
 ### Added
-- `npm run start:tunnel` (ngrok tunnel, no Expo login) and `@expo/ngrok` dev dependency.
+- `npm run start:tunnel` (ngrok tunnel) and `@expo/ngrok` dev dependency.
+- Docs: physical iPhones need Expo CLI and Expo Go signed in to the same free Expo account.
 
 ## [0.1.0] - 2026-12-22
 

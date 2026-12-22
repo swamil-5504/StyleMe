@@ -15,11 +15,14 @@ Development happens on Windows, so there is no local Xcode. iOS binaries can onl
 
 ## Current workflow (free)
 
-1. Install **Expo Go** from the App Store.
-2. On the PC: `npm start` (same Wi-Fi) or `npm run start:tunnel` (any network).
-   In SDK 58 plain `npx expo start --tunnel` uses Expo's signed tunnel and fails unless you ran `npx expo login`;
-   `--tunnel ngrok` needs no account (`@expo/ngrok` is a dev dependency).
-3. Scan the QR code with the iPhone Camera. The app opens in Expo Go and reloads on save.
+1. Create a free Expo account (https://expo.dev/signup). **Required:** on a physical iPhone, Expo Go only opens
+   a project from a dev server when Expo CLI and Expo Go are signed in to the *same* Expo account; otherwise it shows
+   "You need to be signed in to Expo Go and Expo CLI".
+2. On the PC: `npx expo login`, then check with `npx expo whoami`.
+3. Install **Expo Go** from the App Store, tap the account icon (top-right) and sign in with the same account.
+4. Start the server: `npm start` (same Wi-Fi), `npx expo start --tunnel` (any network, Expo tunnel) or
+   `npm run start:tunnel` (ngrok tunnel).
+5. Scan the QR code with the iPhone Camera. The app opens in Expo Go and reloads on save.
 
 Expo Go only supports the newest SDK. This project uses SDK 58; if Expo Go reports an incompatible SDK,
 update Expo Go from the App Store.
