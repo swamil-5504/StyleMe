@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.5.1] - 2026-12-23
+
+### Fixed
+- Photo processing pairing when the phone cannot reach the PC's port directly (e.g. Wi-Fi set to "Public" in Windows,
+  iOS Local Network permission, tunnel mode): the app now falls back to the dev-server connection, which forwards to
+  the processing server. Photos only go through a tunnel after the user agrees.
+- Clearer timeout messages; the server logs every request (no image data) to `server/logs/requests.log`.
+
 ## [0.5.0] - 2026-12-23
 
 ### Added

@@ -74,9 +74,14 @@ npm run server -- --new-code         # issue a new pairing code
 ```
 
 It prints an address, a pairing code and a QR code. On the iPhone: **Profile → Settings → Photo processing →
-Scan pairing code** (or type the address and code). Keep the phone on the same Wi-Fi as the PC; when Windows asks,
-allow Python on **private** networks. Tunnel mode (`--tunnel`) only affects the app bundle; the phone must still
-reach the PC on the local network for processing.
+Scan pairing code** (or type the address and code). StyleMe first tries the PC directly over Wi-Fi. If that is blocked
+(Windows Firewall on a "Public" network, iOS Local Network permission, guest Wi-Fi), it connects through the dev
+server that already serves the app: Metro forwards `/styleme-processing/*` to the processing server (see
+`metro.config.js`). With `npm start` that stays on your Wi-Fi; with `--tunnel` the app asks first, because photos
+would then pass through the tunnel service (ngrok). Every request still needs the pairing code.
+
+If pairing fails: check the server window says **Models ready**, then look at `server/logs/requests.log`. A line
+starting `<-` means the photo reached the PC.
 
 Models and licences (details in [docs/ml-pipeline.md](docs/ml-pipeline.md)):
 

@@ -2,15 +2,20 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 
 import { secureStore } from '@/services/storage/secureStore';
+import { devServerRoute } from '@/services/processing/devServer';
 import type { ProcessingConfig, ProcessingQuality } from '@/services/processing/types';
+
+/** How the phone reaches the server: straight over Wi-Fi, or through the app's dev-server connection. */
+export type ProcessingRoute = 'direct' | 'dev-server';
 
 type ProcessingSettings = {
   url: string | null;
   token: string | null;
+  route: ProcessingRoute;
   quality: ProcessingQuality;
   enhance: boolean;
   straighten: boolean;
-  pair: (url: string, token: string) => void;
+  pair: (url: string, token: string, route: ProcessingRoute) => void;
   unpair: () => void;
   update: (patch: Partial<Pick<ProcessingSettings, 'quality' | 'enhance' | 'straighten'>>) => void;
 };
@@ -24,10 +29,11 @@ export const useProcessingSettings = create<ProcessingSettings>()(
     (set) => ({
       url: null,
       token: null,
+      route: 'direct',
       quality: 'fast',
       enhance: true,
       straighten: true,
-      pair: (url, token) => set({ url, token }),
+      pair: (url, token, route) => set({ url, token, route }),
       unpair: () => set({ url: null, token: null }),
       update: (patch) => set(patch),
     }),
@@ -35,24 +41,39 @@ export const useProcessingSettings = create<ProcessingSettings>()(
       name: 'styleme.processing',
       version: 1,
       storage: createJSONStorage(() => secureStore),
-      partialize: ({ url, token, quality, enhance, straighten }) => ({ url, token, quality, enhance, straighten }),
+      partialize: ({ url, token, route, quality, enhance, straighten }) => ({
+        url,
+        token,
+        route,
+        quality,
+        enhance,
+        straighten,
+      }),
     },
   ),
 );
 
-export function processingConfig(
-  s: Pick<ProcessingSettings, 'url' | 'token' | 'quality' | 'enhance' | 'straighten'>,
-): ProcessingConfig | null {
-  return s.url && s.token
-    ? { url: s.url, token: s.token, quality: s.quality, enhance: s.enhance, straighten: s.straighten }
-    : null;
+type ConfigSource = Pick<ProcessingSettings, 'url' | 'token' | 'route' | 'quality' | 'enhance' | 'straighten'>;
+
+/** The effective connection; the dev-server route follows wherever the app is currently served from. */
+export function processingConfig(s: ConfigSource): ProcessingConfig | null {
+  if (!s.url || !s.token) return null;
+  const via = s.route === 'dev-server' ? devServerRoute() : null;
+  return {
+    url: via?.url ?? s.url,
+    token: s.token,
+    quality: s.quality,
+    enhance: s.enhance,
+    straighten: s.straighten,
+  };
 }
 
 export function useProcessingConfig(): ProcessingConfig | null {
   const url = useProcessingSettings((s) => s.url);
   const token = useProcessingSettings((s) => s.token);
+  const route = useProcessingSettings((s) => s.route);
   const quality = useProcessingSettings((s) => s.quality);
   const enhance = useProcessingSettings((s) => s.enhance);
   const straighten = useProcessingSettings((s) => s.straighten);
-  return processingConfig({ url, token, quality, enhance, straighten });
+  return processingConfig({ url, token, route, quality, enhance, straighten });
 }

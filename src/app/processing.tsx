@@ -10,9 +10,21 @@ import { FormMessage } from '@/components/FormMessage';
 import { ListRow, ListSection } from '@/components/ListRow';
 import { TextField } from '@/components/TextField';
 import { checkServer } from '@/services/processing/client';
-import { useProcessingSettings } from '@/services/processing/settingsStore';
+import { connectToServer } from '@/services/processing/connect';
+import { processingConfig, useProcessingSettings } from '@/services/processing/settingsStore';
 import { ProcessingError, normaliseServerUrl, parsePairingCode } from '@/services/processing/types';
 import { colors, radius, spacing } from '@/theme/tokens';
+import { confirmAsync } from '@/utils/dialogs';
+
+function allowTunnel(): Promise<boolean> {
+  return confirmAsync(
+    'Send photos through the tunnel?',
+    'Your phone cannot reach your PC over Wi-Fi, but it can through the tunnel that is serving the app. Photos would ' +
+      'then pass through the tunnel service (ngrok) on the way to your PC. For a Wi-Fi-only connection, cancel and ' +
+      'start the app with "npm start" with the phone on the same Wi-Fi as the PC.',
+    'Use tunnel',
+  );
+}
 
 /** Pair the app with the StyleMe processing server running on the user's own PC. */
 export default function ProcessingSettings() {
@@ -24,19 +36,39 @@ export default function ProcessingSettings() {
   const [code, setCode] = useState('');
   const [error, setError] = useState<string | null>(null);
 
-  const test = useMutation({
-    mutationFn: (cfg: { url: string; token: string }) => checkServer(cfg),
+  // Pairing: find a route that works, then remember it.
+  const link = useMutation({
+    mutationFn: (cfg: { url: string; token: string }) => connectToServer(cfg.url, cfg.token, { allowTunnel }),
   });
+  // "Test connection" on an existing pairing, through the route it uses.
+  const test = useMutation({
+    mutationFn: () => {
+      const cfg = processingConfig(settings);
+      if (!cfg) throw new ProcessingError('unreachable', 'Not paired.');
+      return checkServer(cfg, 15000);
+    },
+  });
+  const busy = link.isPending || test.isPending;
+  const health = test.data ?? link.data?.health;
 
   function connect(url: string, token: string) {
     setError(null);
-    test.mutate(
+    test.reset();
+    link.mutate(
       { url, token },
       {
-        onSuccess: () => settings.pair(url, token),
+        onSuccess: ({ route }) => settings.pair(url, token, route),
         onError: (e) => setError(e instanceof ProcessingError ? e.message : 'Could not connect.'),
       },
     );
+  }
+
+  function retest() {
+    setError(null);
+    link.reset();
+    test.mutate(undefined, {
+      onError: (e) => setError(e instanceof ProcessingError ? e.message : 'Could not connect.'),
+    });
   }
 
   function submitManual() {
@@ -93,37 +125,33 @@ export default function ProcessingSettings() {
       {paired ? (
         <ListSection title="Connected">
           <ListRow label="Server" value={settings.url ?? ''} />
+          <ListRow label="Route" value={settings.route === 'dev-server' ? 'Via the app connection' : 'Wi-Fi'} />
           <ListRow
             label="Status"
-            value={
-              test.isPending ? 'Checking…' : test.isSuccess ? 'Online' : test.isError ? 'Not reachable' : 'Tap Test'
-            }
+            value={busy ? 'Checking…' : health ? 'Online' : test.isError ? 'Not reachable' : 'Tap Test'}
             last
           />
         </ListSection>
       ) : null}
 
       <FormMessage tone="error" message={error} />
-      {test.isSuccess && !error ? (
+      {health && !error ? (
         <FormMessage
           tone="success"
-          message={test.data.ready ? 'Connected. Models are ready.' : 'Connected. Models are still loading on the PC.'}
+          message={health.ready ? 'Connected. Models are ready.' : 'Connected. Models are still loading on the PC.'}
         />
       ) : null}
 
       {paired ? (
         <View style={styles.buttons}>
-          <Button
-            label="Test connection"
-            loading={test.isPending}
-            onPress={() => connect(settings.url!, settings.token!)}
-          />
+          <Button label="Test connection" loading={busy} onPress={retest} />
           <Button
             label="Disconnect"
             variant="ghost"
             onPress={() => {
               settings.unpair();
               test.reset();
+              link.reset();
             }}
           />
         </View>
@@ -136,7 +164,8 @@ export default function ProcessingSettings() {
                 npm run server
               </AppText>
               <AppText variant="caption" color="textMuted">
-                The first start downloads the free models (about 1 GB). Keep the phone on the same Wi-Fi as the PC.
+                Wait until it says Models ready. The first start downloads the free models (about 1 GB). If the phone
+                cannot reach the PC over Wi-Fi, StyleMe connects through the same link that loads the app.
               </AppText>
             </View>
           </ListSection>
@@ -162,7 +191,7 @@ export default function ProcessingSettings() {
                 autoCapitalize="none"
                 autoCorrect={false}
               />
-              <Button label="Connect" variant="secondary" loading={test.isPending} onPress={submitManual} />
+              <Button label="Connect" variant="secondary" loading={busy} onPress={submitManual} />
             </View>
           </ListSection>
         </>

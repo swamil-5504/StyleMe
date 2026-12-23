@@ -22,7 +22,12 @@ async function request<T>(
       headers: { 'Content-Type': 'application/json', 'X-StyleMe-Token': config.token, ...(init.headers ?? {}) },
     });
   } catch (error) {
-    if (controller.signal.aborted) throw new ProcessingError('timeout', 'Your PC took too long to answer.');
+    if (controller.signal.aborted) {
+      throw new ProcessingError(
+        path === '/v1/health' ? 'unreachable' : 'timeout',
+        path === '/v1/health' ? 'No answer from your PC.' : 'Your PC took too long to process the photo.',
+      );
+    }
     console.warn('[processing] request failed', error);
     throw new ProcessingError(
       'unreachable',
@@ -45,8 +50,8 @@ async function request<T>(
   throw new ProcessingError('failed', message ?? `The server returned an error (${response.status}).`);
 }
 
-export function checkServer(config: Pick<ProcessingConfig, 'url' | 'token'>): Promise<ServerHealth> {
-  return request<ServerHealth>(config, '/v1/health', { method: 'GET' }, 8000);
+export function checkServer(config: Pick<ProcessingConfig, 'url' | 'token'>, timeoutMs = 8000): Promise<ServerHealth> {
+  return request<ServerHealth>(config, '/v1/health', { method: 'GET' }, timeoutMs);
 }
 
 /** Sends one JPEG (base64) for background removal, garment extraction and tagging. */
