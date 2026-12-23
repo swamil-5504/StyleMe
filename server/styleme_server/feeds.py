@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 
-from .shopping import Product, ShopError, _price_value
+from .products import Product, ShopError, _price_value
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / "feeds"
 

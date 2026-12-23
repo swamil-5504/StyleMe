@@ -141,13 +141,14 @@ def make_handler(state: State):
             self._cors()
             self.end_headers()
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self) -> None:  # noqa: N802
             if self.path == "/v1/shop/status":
                 if self._authorised():
                     self._json(HTTPStatus.OK, {"providers": shopping.status()})
                 return
             if self.path != "/v1/health":
-                return self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
             if not self._authorised():
                 return
             self._json(
