@@ -1,0 +1,75 @@
+import type { GarmentTags } from '@/ml/classification/types';
+
+export type ProcessingQuality = 'fast' | 'quality';
+export type ProcessingMode = 'single' | 'outfit';
+
+export type ProcessingConfig = {
+  url: string;
+  token: string;
+  quality: ProcessingQuality;
+  enhance: boolean;
+  straighten: boolean;
+};
+
+/** Parser group a garment was cut from ("item" when the photo showed one garment without a person). */
+export type GarmentKind = 'item' | 'top' | 'bottom' | 'dress' | 'shoes' | 'hat' | 'bag' | 'scarf';
+
+export type ProcessedGarment = {
+  kind: GarmentKind;
+  master: { png: string; width: number; height: number };
+  preview: { jpeg: string; width: number; height: number };
+  thumbnail: { jpeg: string; width: number; height: number };
+  sample: { width: number; height: number; rgba: string };
+  tags: GarmentTags;
+  steps: {
+    coverage: number;
+    partial: boolean;
+    enhanced: boolean;
+    low_resolution?: boolean;
+    straighten?: { applied: boolean; angle: number; symmetry: number };
+  };
+};
+
+export type ProcessResponse = {
+  mode: 'single' | 'worn' | 'flatlay';
+  garments: ProcessedGarment[];
+  timings: Record<string, number>;
+};
+
+export type ServerHealth = { ok: boolean; version: string; ready: boolean; error: string | null };
+
+export type ProcessingErrorCode =
+  'not_configured' | 'unreachable' | 'unauthorised' | 'timeout' | 'invalid_image' | 'failed';
+
+export class ProcessingError extends Error {
+  constructor(
+    readonly code: ProcessingErrorCode,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ProcessingError';
+  }
+}
+
+/** Accepts "192.168.1.20", "192.168.1.20:8765" or a full http(s) URL; returns a normalised base URL or null. */
+export function normaliseServerUrl(input: string): string | null {
+  const trimmed = input.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  const withScheme = /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`;
+  const match = /^(https?):\/\/([A-Za-z0-9.-]+|\[[0-9a-fA-F:]+\])(:\d{1,5})?$/.exec(withScheme);
+  if (!match) return null;
+  const port = match[3] ?? (match[1].toLowerCase() === 'http' ? ':8765' : '');
+  return `${match[1].toLowerCase()}://${match[2]}${port}`;
+}
+
+/** Parses the QR code the server prints: {"styleme":1,"url":"http://…","token":"…"}. */
+export function parsePairingCode(data: string): { url: string; token: string } | null {
+  try {
+    const v = JSON.parse(data) as { styleme?: unknown; url?: unknown; token?: unknown };
+    if (v.styleme !== 1 || typeof v.url !== 'string' || typeof v.token !== 'string') return null;
+    const url = normaliseServerUrl(v.url);
+    return url && v.token.length >= 16 ? { url, token: v.token } : null;
+  } catch {
+    return null;
+  }
+}

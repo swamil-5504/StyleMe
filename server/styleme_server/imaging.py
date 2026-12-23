@@ -1,0 +1,311 @@
+"""Model-independent image operations: loading, mask refinement, straightening, cropping, enhancement, composition.
+
+Everything here is deterministic and works on numpy arrays, so it is unit-tested without the ML models.
+Design rules (from the product spec): never invent fabric, never change the garment's colour, never distort it.
+"""
+
+from __future__ import annotations
+
+import io
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+from PIL import Image, ImageOps
+
+MAX_INPUT = 2048
+PREVIEW_SIZE = (1024, 1280)  # width, height: 4:5, matches the closet cards
+THUMB_SIZE = (512, 640)
+BACKDROP = (233, 233, 233)  # #E9E9E9
+FILL = 0.86  # share of the canvas the garment may occupy along its limiting side
+
+
+class InvalidImage(ValueError):
+    pass
+
+
+def load_image(data: bytes) -> np.ndarray:
+    """Decodes bytes to RGB uint8, applying EXIF orientation and capping the longest side at 2048 px."""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img.load()
+    except Exception as exc:  # noqa: BLE001 - any decoder error means the upload is unusable
+        raise InvalidImage("The image could not be decoded.") from exc
+    img = ImageOps.exif_transpose(img).convert("RGB")
+    if min(img.size) < 32:
+        raise InvalidImage("The image is too small.")
+    img.thumbnail((MAX_INPUT, MAX_INPUT), Image.Resampling.LANCZOS)
+    return np.asarray(img, dtype=np.uint8).copy()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Mask refinement
+
+
+def guided_filter(guide: np.ndarray, src: np.ndarray, radius: int, eps: float) -> np.ndarray:
+    """Edge-aware smoothing of `src` (float mask) following the edges of the grey `guide` (He et al., 2010)."""
+    ksize = (2 * radius + 1, 2 * radius + 1)
+    mean = lambda x: cv2.blur(x, ksize)  # noqa: E731
+    mean_i, mean_p = mean(guide), mean(src)
+    var_i = mean(guide * guide) - mean_i * mean_i
+    cov_ip = mean(guide * src) - mean_i * mean_p
+    a = cov_ip / (var_i + eps)
+    b = mean_p - a * mean_i
+    return mean(a) * guide + mean(b)
+
+
+def keep_main_components(binary: np.ndarray, min_share: float = 0.08) -> np.ndarray:
+    """Keeps the largest connected region plus any region at least `min_share` of its size (e.g. the second shoe).
+
+    Removes specks of background the segmenter picked up. Returns a uint8 0/1 mask.
+    """
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary.astype(np.uint8), connectivity=8)
+    if count <= 1:
+        return np.zeros_like(binary, dtype=np.uint8)
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    largest = areas.max()
+    keep = [i + 1 for i, a in enumerate(areas) if a >= largest * min_share]
+    return np.isin(labels, keep).astype(np.uint8)
+
+
+def fill_small_holes(mask: np.ndarray, max_share: float = 0.002) -> np.ndarray:
+    """Fills pinholes inside the garment but keeps real openings (e.g. between an arm and the body)."""
+    inverse = (1 - mask).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(inverse, connectivity=4)
+    h, w = mask.shape
+    limit = max_share * h * w
+    out = mask.copy()
+    for i in range(1, count):
+        x, y, cw, ch, area = stats[i]
+        touches_border = x == 0 or y == 0 or x + cw == w or y + ch == h
+        if not touches_border and area <= limit:
+            out[labels == i] = 1
+    return out
+
+
+def remove_thin_protrusions(core: np.ndarray, rel: float = 0.025) -> np.ndarray:
+    """Drops long thin parts sticking out of the garment (a hanger hook, a string) but keeps its real outline.
+
+    A morphological opening finds everything thinner than ~2.5% of the garment; only the elongated pieces of that
+    difference are removed, so corners and edges (small nibbles) stay exactly as photographed.
+    """
+    ys, xs = np.nonzero(core)
+    if len(xs) == 0:
+        return core
+    k = max(3, int(rel * max(np.ptp(ys) + 1, np.ptp(xs) + 1)))
+    opened = cv2.morphologyEx(core, cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    thin = (core > 0) & (opened == 0)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(thin.astype(np.uint8), connectivity=8)
+    out = core.copy()
+    for i in range(1, count):
+        x, y, w, h, area = stats[i]
+        if max(w, h) >= 2.5 * k and area < 0.04 * core.sum():
+            out[labels == i] = 0
+    return keep_main_components(out, 0.08) if out.any() else core
+
+
+def refine_alpha(
+    rgb: np.ndarray, prob: np.ndarray, min_share: float = 0.08, edge_scale: float = 1.0, trim_thin: bool = False
+) -> np.ndarray:
+    """Turns a soft probability map into a clean alpha matte.
+
+    1. Binary core at 0.5, drop small disconnected specks, fill pinholes.
+    2. Guided filter against the photo so the edge follows real fabric edges (sleeves, collars) instead of the
+       model's lower-resolution boundary.
+    3. Clamp near-0/near-1 values so flat areas are fully opaque/transparent.
+    """
+    core = keep_main_components(prob > 0.5, min_share)
+    if core.sum() == 0:
+        return np.zeros(prob.shape, np.float32)
+    core = fill_small_holes(core)
+    if trim_thin:
+        core = remove_thin_protrusions(core)
+    # Only allow soft edges close to the kept regions.
+    k = 9 if edge_scale <= 1 else 15
+    band = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    soft = np.where(band > 0, prob, 0).astype(np.float32)
+    if trim_thin:  # removed protrusions must not come back through the soft edge band
+        soft = np.where(cv2.dilate(core, np.ones((5, 5), np.uint8)) > 0, soft, 0)
+    soft = np.maximum(soft, core.astype(np.float32) * 0.98)  # the core stays solid
+    grey = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
+    radius = max(2, round(max(rgb.shape[:2]) / 512 * edge_scale))
+    alpha = guided_filter(grey, soft, radius, 1e-3)
+    alpha = np.clip(alpha, 0, 1) * (band > 0)
+    alpha[alpha < 0.04] = 0
+    alpha[alpha > 0.96] = 1
+    return alpha.astype(np.float32)
+
+
+def touches_border(alpha: np.ndarray, margin: int = 3) -> bool:
+    """True when the garment runs off the photo's edge (so part of it is not in the picture)."""
+    m = alpha > 0.5
+    return bool(m[:margin].any() or m[-margin:].any() or m[:, :margin].any() or m[:, -margin:].any())
+
+
+def decontaminate(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Replaces background colour bleeding into semi-transparent edge pixels with nearby garment colour."""
+    solid = (alpha > 0.95).astype(np.float32)
+    if solid.sum() == 0:
+        return rgb
+    k = max(3, (max(rgb.shape[:2]) // 256) * 2 + 1)
+    weight = cv2.blur(solid, (k, k))
+    out = rgb.astype(np.float32)
+    est = np.stack([cv2.blur(out[..., c] * solid, (k, k)) for c in range(3)], -1) / np.maximum(weight, 1e-4)[..., None]
+    edge = ((alpha > 0) & (alpha <= 0.95) & (weight > 0.05))[..., None]
+    return np.where(edge, est, out).clip(0, 255).astype(np.uint8)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Geometry
+
+
+@dataclass(frozen=True)
+class Straightening:
+    angle: float  # degrees, counter-clockwise; 0 when not applied
+    symmetry_before: float
+    symmetry_after: float
+    applied: bool
+
+
+def _mirror_iou(mask: np.ndarray) -> float:
+    ys, xs = np.nonzero(mask)
+    if len(xs) == 0:
+        return 0.0
+    cx = int(round(xs.mean()))
+    h, w = mask.shape
+    half = min(cx, w - cx)
+    if half < 4:
+        return 0.0
+    left = mask[:, cx - half : cx]
+    right = mask[:, cx : cx + half][:, ::-1]
+    inter = np.logical_and(left, right).sum()
+    union = np.logical_or(left, right).sum()
+    return float(inter / union) if union else 0.0
+
+
+def _rotate(img: np.ndarray, angle: float, interpolation: int = cv2.INTER_LINEAR) -> np.ndarray:
+    h, w = img.shape[:2]
+    m = cv2.getRotationMatrix2D((w / 2, h / 2), angle, 1.0)
+    cos, sin = abs(m[0, 0]), abs(m[0, 1])
+    nw, nh = int(h * sin + w * cos), int(h * cos + w * sin)
+    m[0, 2] += nw / 2 - w / 2
+    m[1, 2] += nh / 2 - h / 2
+    return cv2.warpAffine(img, m, (nw, nh), flags=interpolation, borderMode=cv2.BORDER_CONSTANT, borderValue=0)
+
+
+def estimate_straightening(alpha: np.ndarray, max_angle: float = 20.0) -> Straightening:
+    """Finds the rotation that makes the garment's silhouette most left-right symmetric.
+
+    Most garments laid flat or hung (tees, shirts, trousers, a pair of shoes) are mirror-symmetric, so the best
+    symmetry axis is a reliable "upright" cue. The rotation is applied only when it clearly helps: the silhouette
+    must become well symmetric (IoU >= 0.80) and improve by at least 0.03; otherwise the photo is left as it is.
+    """
+    mask = (alpha > 0.5).astype(np.uint8)
+    ys, xs = np.nonzero(mask)
+    if len(xs) < 100:
+        return Straightening(0.0, 0.0, 0.0, False)
+    crop = mask[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+    scale = 256 / max(crop.shape)
+    small = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_NEAREST)
+    small = cv2.copyMakeBorder(small, 64, 64, 64, 64, cv2.BORDER_CONSTANT, value=0)
+    base = _mirror_iou(small)
+    best_angle, best = 0.0, base
+    for angle in np.arange(-max_angle, max_angle + 0.01, 0.5):
+        if angle == 0:
+            continue
+        score = _mirror_iou(_rotate(small, float(angle), cv2.INTER_NEAREST))
+        if score > best + 1e-6:
+            best_angle, best = float(angle), score
+    applied = abs(best_angle) >= 1.0 and best >= 0.80 and best - base >= 0.03
+    return Straightening(best_angle if applied else 0.0, base, best, applied)
+
+
+def rotate_rgba(rgba: np.ndarray, angle: float) -> np.ndarray:
+    return rgba if angle == 0 else _rotate(rgba, angle, cv2.INTER_CUBIC)
+
+
+def crop_to_content(rgba: np.ndarray, margin: int = 2) -> np.ndarray:
+    """Crops transparent space around the garment."""
+    ys, xs = np.nonzero(rgba[..., 3] > 8)
+    if len(xs) == 0:
+        raise InvalidImage("No garment was found in this photo.")
+    h, w = rgba.shape[:2]
+    y0, y1 = max(0, ys.min() - margin), min(h, ys.max() + 1 + margin)
+    x0, x1 = max(0, xs.min() - margin), min(w, xs.max() + 1 + margin)
+    return rgba[y0:y1, x0:x1].copy()
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Enhancement (conservative: no colour shifts, no generated detail)
+
+
+def enhance(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
+    """Light noise reduction plus gentle local contrast and sharpening on lightness only.
+
+    Hue and saturation are untouched, and global brightness is not changed, so a black shirt stays black and a
+    cream one stays cream. Wrinkles are deliberately not "removed": that would require generating fabric.
+    """
+    denoised = cv2.bilateralFilter(rgb, d=5, sigmaColor=18, sigmaSpace=5)
+    lab = cv2.cvtColor(denoised, cv2.COLOR_RGB2LAB)
+    l_channel = lab[..., 0]
+    clahe = cv2.createCLAHE(clipLimit=1.4, tileGridSize=(8, 8)).apply(l_channel)
+    l_mix = cv2.addWeighted(l_channel, 0.6, clahe, 0.4, 0)
+    # Keep the garment's average lightness exactly where it was.
+    inside = alpha > 0.5
+    if inside.any():
+        shift = float(l_channel[inside].mean()) - float(l_mix[inside].mean())
+        l_mix = np.clip(l_mix.astype(np.float32) + shift, 0, 255).astype(np.uint8)
+    blur = cv2.GaussianBlur(l_mix, (0, 0), 1.2)
+    lab[..., 0] = cv2.addWeighted(l_mix, 1.35, blur, -0.35, 0)
+    return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Composition
+
+
+def compose_preview(rgba: np.ndarray, size: tuple[int, int] = PREVIEW_SIZE) -> np.ndarray:
+    """Centres the garment on the #E9E9E9 catalogue backdrop with consistent padding and a soft contact shadow."""
+    cw, ch = size
+    h, w = rgba.shape[:2]
+    scale = min(cw * FILL / w, ch * FILL / h)
+    nw, nh = max(1, round(w * scale)), max(1, round(h * scale))
+    interp = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+    # Resize premultiplied colour so transparent pixels cannot bleed a dark or background fringe into the edge.
+    a_src = rgba[..., 3].astype(np.float32) / 255
+    premult = cv2.resize(rgba[..., :3].astype(np.float32) * a_src[..., None], (nw, nh), interpolation=interp)
+    a_small = np.clip(cv2.resize(a_src, (nw, nh), interpolation=interp), 0, 1)
+    x0, y0 = (cw - nw) // 2, (ch - nh) // 2
+
+    canvas = np.empty((ch, cw, 3), np.float32)
+    canvas[:] = BACKDROP
+    alpha_full = np.zeros((ch, cw), np.float32)
+    alpha_full[y0 : y0 + nh, x0 : x0 + nw] = a_small
+    # Shadow: the silhouette, offset slightly down, blurred, at low opacity.
+    shadow = np.roll(alpha_full, round(ch * 0.008), axis=0)
+    shadow = cv2.GaussianBlur(shadow, (0, 0), ch * 0.012) * 0.16
+    canvas *= (1 - shadow)[..., None]
+    fg = np.zeros_like(canvas)
+    fg[y0 : y0 + nh, x0 : x0 + nw] = premult
+    out = fg + canvas * (1 - alpha_full[..., None])
+    return out.clip(0, 255).astype(np.uint8)
+
+
+def encode_png(rgba: np.ndarray) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(rgba, "RGBA").save(buf, "PNG", optimize=False, compress_level=6)
+    return buf.getvalue()
+
+
+def encode_jpeg(rgb: np.ndarray, quality: int = 90) -> bytes:
+    buf = io.BytesIO()
+    Image.fromarray(rgb, "RGB").save(buf, "JPEG", quality=quality, optimize=True)
+    return buf.getvalue()
+
+
+def color_sample(rgba: np.ndarray, size: int = 64) -> tuple[int, int, bytes]:
+    """A small RGBA copy (longest side `size`) the app uses for colour extraction."""
+    h, w = rgba.shape[:2]
+    scale = size / max(h, w)
+    small = cv2.resize(rgba, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+    return small.shape[1], small.shape[0], small.tobytes()

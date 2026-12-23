@@ -1,0 +1,73 @@
+import {
+  ProcessingError,
+  type ProcessResponse,
+  type ProcessingConfig,
+  type ProcessingMode,
+  type ServerHealth,
+} from '@/services/processing/types';
+
+async function request<T>(
+  config: Pick<ProcessingConfig, 'url' | 'token'>,
+  path: string,
+  init: RequestInit,
+  timeoutMs: number,
+): Promise<T> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let response: Response;
+  try {
+    response = await fetch(`${config.url}${path}`, {
+      ...init,
+      signal: controller.signal,
+      headers: { 'Content-Type': 'application/json', 'X-StyleMe-Token': config.token, ...(init.headers ?? {}) },
+    });
+  } catch (error) {
+    if (controller.signal.aborted) throw new ProcessingError('timeout', 'Your PC took too long to answer.');
+    console.warn('[processing] request failed', error);
+    throw new ProcessingError(
+      'unreachable',
+      "Couldn't reach the StyleMe server on your PC. Check it is running and that the phone is on the same Wi-Fi.",
+    );
+  } finally {
+    clearTimeout(timer);
+  }
+  let body: unknown = null;
+  try {
+    body = await response.json();
+  } catch {
+    // fall through to the status check
+  }
+  if (response.ok) return body as T;
+  const message = (body as { message?: string } | null)?.message;
+  if (response.status === 401)
+    throw new ProcessingError('unauthorised', 'The pairing code is wrong. Pair again in Settings.');
+  if (response.status === 422) throw new ProcessingError('invalid_image', message ?? 'This photo could not be read.');
+  throw new ProcessingError('failed', message ?? `The server returned an error (${response.status}).`);
+}
+
+export function checkServer(config: Pick<ProcessingConfig, 'url' | 'token'>): Promise<ServerHealth> {
+  return request<ServerHealth>(config, '/v1/health', { method: 'GET' }, 8000);
+}
+
+/** Sends one JPEG (base64) for background removal, garment extraction and tagging. */
+export function processPhoto(
+  config: ProcessingConfig,
+  jpegBase64: string,
+  mode: ProcessingMode,
+): Promise<ProcessResponse> {
+  return request<ProcessResponse>(
+    config,
+    '/v1/process',
+    {
+      method: 'POST',
+      body: JSON.stringify({
+        image: jpegBase64,
+        mode,
+        quality: config.quality,
+        enhance: config.enhance,
+        straighten: config.straighten,
+      }),
+    },
+    config.quality === 'quality' ? 180_000 : 90_000,
+  );
+}

@@ -60,3 +60,11 @@ credentials.json
 *.apk
 *.aab
 coverage/
+
+# Processing server (local only)
+server/.venv/
+server/.venv-*/
+server/models/
+server/.pairing-token
+__pycache__/
+*.pyc

@@ -1,0 +1,189 @@
+"""The processing pipeline: photo in, catalogue-ready garments (transparent master, grey preview, tags) out."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+import cv2
+import numpy as np
+
+from . import imaging
+from .labels import CATEGORY_GROUP, PARSER_GROUP_TO_CATEGORY_GROUPS
+from .ml import GARMENT_GROUPS, PERSON_LABELS, GarmentParser, Segmenter, Tagger
+
+# Minimum share of the photo a parsed garment must cover to become an item.
+MIN_AREA = {"top": 0.01, "bottom": 0.01, "dress": 0.015, "shoes": 0.0015, "hat": 0.003, "bag": 0.004, "scarf": 0.003}
+
+
+@dataclass
+class Garment:
+    kind: str  # "item" for single-garment photos, else the parser group ("top", "bottom", "shoes", ...)
+    rgba: np.ndarray  # straightened, cropped, transparent master
+    preview: np.ndarray  # RGB on the catalogue backdrop
+    steps: dict = field(default_factory=dict)
+    tags: dict = field(default_factory=dict)
+
+
+@dataclass
+class Result:
+    mode: str  # "single", "worn" (person photo) or "flatlay" (several garments, no person)
+    garments: list[Garment]
+    timings: dict
+
+
+def _finish(rgb: np.ndarray, alpha: np.ndarray, kind: str, *, enhance: bool, straighten: bool) -> Garment:
+    steps: dict = {"coverage": round(float((alpha > 0.5).mean()), 4), "partial": imaging.touches_border(alpha)}
+    colour = imaging.decontaminate(rgb, alpha)
+    if enhance:
+        colour = imaging.enhance(colour, alpha)
+    steps["enhanced"] = enhance
+    rgba = np.dstack([colour, (alpha * 255).round().astype(np.uint8)])
+    rgba = imaging.crop_to_content(rgba, margin=4)  # crop first: straightening works on the garment only
+    if straighten:
+        s = imaging.estimate_straightening(rgba[..., 3].astype(np.float32) / 255)
+        steps["straighten"] = {"applied": s.applied, "angle": s.angle, "symmetry": round(s.symmetry_after, 3)}
+        if s.applied:
+            rgba = imaging.crop_to_content(imaging.rotate_rgba(rgba, s.angle), margin=4)
+    steps["low_resolution"] = max(rgba.shape[:2]) < 400
+    return Garment(kind=kind, rgba=rgba, preview=imaging.compose_preview(rgba), steps=steps)
+
+
+def _split_flatlay(prob: np.ndarray) -> list[np.ndarray]:
+    """Splits a salient mask into separate garments; neighbouring pieces of similar size (a pair of shoes) merge."""
+    binary = (prob > 0.5).astype(np.uint8)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(binary, connectivity=8)
+    if count <= 1:
+        return []
+    areas = stats[1:, cv2.CC_STAT_AREA]
+    largest = areas.max()
+    pieces = [i + 1 for i, a in enumerate(areas) if a >= largest * 0.1 and a >= binary.size * 0.01]
+    groups: list[list[int]] = [[p] for p in pieces]
+
+    def box(i):
+        x, y, w, h, a = stats[i]
+        return x, y, w, h, a
+
+    merged = True
+    while merged:
+        merged = False
+        for a in range(len(groups)):
+            for b in range(a + 1, len(groups)):
+                if len(groups[a]) > 1 or len(groups[b]) > 1:
+                    continue
+                xa, ya, wa, ha, aa = box(groups[a][0])
+                xb, yb, wb, hb, ab = box(groups[b][0])
+                similar = max(aa, ab) <= 2.2 * min(aa, ab)
+                overlap_y = min(ya + ha, yb + hb) - max(ya, yb)
+                gap_x = max(xa, xb) - min(xa + wa, xb + wb)
+                small = max(aa, ab) < largest * 0.6 or len(pieces) == 2 and similar and max(wa, wb) < binary.shape[1] * 0.35
+                if similar and small and overlap_y > 0.4 * min(ha, hb) and gap_x < 0.6 * max(wa, wb):
+                    groups[a] += groups.pop(b)
+                    merged = True
+                    break
+            if merged:
+                break
+    out = []
+    for g in groups:
+        m = np.isin(labels, g)
+        out.append(np.where(cv2.dilate(m.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0, prob, 0).astype(np.float32))
+    return out
+
+
+def _reconcile_upper_body(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The parser sometimes labels part of a top as "dress" (or the reverse). One garment covers the torso, so
+    the smaller of the two is folded into the larger, unless trousers/skirt are visible (then it is a top)."""
+    upper, dress = 4, 7
+    up, dr = (labels == upper).sum(), (labels == dress).sum()
+    if up == 0 or dr == 0:
+        return probs, labels
+    bottoms = np.isin(labels, (5, 6)).mean() >= MIN_AREA["bottom"]
+    keep, fold = (upper, dress) if bottoms or up >= dr else (dress, upper)
+    probs = probs.copy()
+    probs[keep] += probs[fold]
+    probs[fold] = 0
+    labels = np.where(labels == fold, keep, labels)
+    return probs, labels
+
+
+class Pipeline:
+    def __init__(self, tagger: Tagger, parser: GarmentParser, segmenters: dict[str, Segmenter]):
+        self.tagger = tagger
+        self.parser = parser
+        self.segmenters = segmenters
+
+    def _segmenter(self, quality: str) -> Segmenter:
+        if quality not in self.segmenters:
+            self.segmenters[quality] = Segmenter(quality)
+        return self.segmenters[quality]
+
+    def _tag(self, garment: Garment) -> None:
+        emb = self.tagger.embed_image(garment.preview)
+        allowed = None
+        if garment.kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
+            groups = PARSER_GROUP_TO_CATEGORY_GROUPS[garment.kind]
+            allowed = {c for c, g in CATEGORY_GROUP.items() if g in groups}
+        tags = {"category": self.tagger.score(emb, "category", top=3, allowed=allowed)}
+        for attribute in ("pattern", "material", "sleeve", "fit"):
+            tags[attribute] = self.tagger.score(emb, attribute, top=2)
+        tags["style"] = self.tagger.score(emb, "style", top=3)
+        garment.tags = tags
+
+    def process(
+        self, rgb: np.ndarray, *, mode: str = "single", quality: str = "quality", enhance: bool = True,
+        straighten: bool = True,
+    ) -> Result:  # fmt: skip
+        timings: dict[str, float] = {}
+        t = time.perf_counter()
+
+        def lap(name: str) -> None:
+            nonlocal t
+            now = time.perf_counter()
+            timings[name] = round(now - t, 3)
+            t = now
+
+        garments: list[Garment] = []
+        # Every photo is checked for a person first, so "a picture of you" is split into its garments whatever
+        # mode was asked for; `mode` only decides what happens to photos without a person.
+        probs = self.parser.probabilities(rgb)
+        lap("parse")
+        labels = probs.argmax(axis=0)
+        person = bool(np.isin(labels, PERSON_LABELS).mean() >= 0.01)
+        matte = self._segmenter(quality).probability(rgb)
+        lap("segment")
+        if person:
+            used = "worn"
+            probs, labels = _reconcile_upper_body(probs, labels)
+            for group, ids in GARMENT_GROUPS.items():
+                hit = np.isin(labels, ids)
+                if hit.mean() < MIN_AREA[group]:
+                    continue
+                prob = probs[list(ids)].sum(axis=0)
+                prob = np.clip((prob - 0.3) / 0.4, 0, 1)  # sharpen the parser's coarse boundary
+                # The background matte has far finer edges; use it for the garment's outer outline when it
+                # agrees with the parser (it normally covers the whole person).
+                if (matte[hit] > 0.5).mean() >= 0.7:
+                    prob = prob * np.clip(matte * 1.25, 0, 1)
+                alpha = imaging.refine_alpha(rgb, prob, min_share=0.12 if group == "shoes" else 0.2, edge_scale=1.5)
+                if (alpha > 0.5).mean() < MIN_AREA[group] * 0.5:
+                    continue
+                # Worn garments are not straightened: the wearer, not the garment, sets the angle.
+                garments.append(_finish(rgb, alpha, group, enhance=enhance, straighten=False))
+        else:
+            pieces = _split_flatlay(matte) if mode == "outfit" else []
+            if len(pieces) > 1:
+                used = "flatlay"
+                for piece in pieces:
+                    alpha = imaging.refine_alpha(rgb, piece, min_share=0.12, trim_thin=True)
+                    garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten))
+            else:
+                used = "single"
+                alpha = imaging.refine_alpha(rgb, matte, trim_thin=True)
+                garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten))
+        lap("refine")
+        for g in garments:
+            self._tag(g)
+        lap("tag")
+        order = ["top", "dress", "bottom", "shoes", "item", "hat", "bag", "scarf"]
+        garments.sort(key=lambda g: order.index(g.kind))
+        return Result(mode=used, garments=garments, timings=timings)
