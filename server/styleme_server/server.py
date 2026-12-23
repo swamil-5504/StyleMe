@@ -180,7 +180,8 @@ def make_handler(state: State):
                 image = base64.b64decode(request["image"], validate=True)
                 mode = request.get("mode", "single")
                 quality = request.get("quality", state.default_quality)
-                if mode not in ("single", "outfit") or quality not in ("quality", "fast"):
+                finish = request.get("finish", "standard")
+                if mode not in ("single", "outfit") or quality not in ("quality", "fast") or finish not in imaging.FINISH_LEVELS:
                     raise ValueError("bad options")
             except Exception:  # noqa: BLE001
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": "bad_request", "message": "Malformed request."})
@@ -194,6 +195,7 @@ def make_handler(state: State):
                         quality=quality,
                         enhance=bool(request.get("enhance", True)),
                         straighten=bool(request.get("straighten", True)),
+                        finish=finish,
                     )
                 garments = [garment_json(g) for g in result.garments]
             except imaging.InvalidImage as exc:

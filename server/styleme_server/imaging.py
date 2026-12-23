@@ -262,21 +262,38 @@ def enhance(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
 
 
-def smooth_silhouette(alpha: np.ndarray) -> np.ndarray:
+# Parameters of the two clean-up levels. "strong" irons harder: wider and more forceful crease flattening, a pass
+# for big folds, slightly softened weave, larger lint, a smoother outline and fresher colour.
+FINISH_LEVELS: dict[str, dict] = {
+    "standard": dict(
+        lint_div=400, lint_thr=3.0, radii=(0.03, 0.06), eps=(0.008, 0.01), fold_pass=False, crease_full=8.0,
+        crease_ramp=6.0, edge_thr=1.5, edge_ramp=1.5, crease_amount=0.9, texture=0.15, light=0.5, chroma=0.18,
+        outline_open_div=160, outline_sigma_div=650, edge_reach=0.03,
+    ),
+    "strong": dict(
+        lint_div=260, lint_thr=2.0, radii=(0.04, 0.09), eps=(0.015, 0.025), fold_pass=True, crease_full=20.0,
+        crease_ramp=12.0, edge_thr=3.0, edge_ramp=2.0, crease_amount=1.0, texture=-0.1, light=0.85, chroma=0.25,
+        outline_open_div=110, outline_sigma_div=380, edge_reach=0.012,
+    ),
+}
+
+
+def smooth_silhouette(alpha: np.ndarray, level: str = "standard") -> np.ndarray:
     """Turns a frizzy, jagged cut-out edge into the clean outline of a product photo.
 
     A small morphological opening removes loose fibres and fuzz, then blurring and re-thresholding at 0.5 smooths
     stair-steps, while the garment's shape (sleeves, collar, openings) stays where it was. A narrow ramp keeps the
     edge anti-aliased.
     """
+    cfg = FINISH_LEVELS[level]
     size = max(alpha.shape)
     # Opening removes fibres and fuzz up to ~1% of the photo thick; real parts of the garment are far wider.
-    k = max(3, round(size / 160)) | 1
+    k = max(3, round(size / cfg["outline_open_div"])) | 1
     solid = cv2.morphologyEx((alpha > 0.5).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
     if solid.any():
         solid = keep_main_components(solid, 0.08)
         alpha = alpha * (cv2.dilate(solid, np.ones((3, 3), np.uint8)) > 0)
-    sigma = max(1.0, size / 650)
+    sigma = max(1.0, size / cfg["outline_sigma_div"])
     blurred = cv2.GaussianBlur(alpha.astype(np.float32), (0, 0), sigma)
     out = np.clip((blurred - 0.5) / 0.24 + 0.5, 0, 1)
     out[out < 0.02] = 0
@@ -296,7 +313,7 @@ def _fill_outside(channel: np.ndarray, inside: np.ndarray, sigma: float) -> np.n
     return np.where(inside, channel, filled).astype(np.float32)
 
 
-def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0) -> np.ndarray:
+def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0, level: str = "standard") -> np.ndarray:
     """Makes a garment photo look like a new item in an online shop, without inventing fabric.
 
     1. Lint and pilling: tiny bright specks on dark fabric (and dark specks on light fabric) are removed.
@@ -305,7 +322,10 @@ def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0) -> 
     3. Uneven light: a slow light-to-dark gradient across the garment is evened out.
     4. Colour: slightly more contrast and chroma, and faded blacks are deepened, like unwashed fabric. Hue is kept.
     5. A light sharpen for a crisp catalogue look.
+
+    `level` picks the parameter set in FINISH_LEVELS ("standard" or "strong").
     """
+    cfg = FINISH_LEVELS[level]
     if strength <= 0:
         return rgb
     inside = alpha > 0.5
@@ -318,16 +338,21 @@ def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0) -> 
     L = _fill_outside(L, inside, size * 0.01)
 
     # 1. Lint / pilling.
-    k = max(3, round(size / 400)) | 1
+    k = max(3, round(size / cfg["lint_div"])) | 1
     kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
     tophat = L - cv2.morphologyEx(L, cv2.MORPH_OPEN, kernel)
     blackhat = cv2.morphologyEx(L, cv2.MORPH_CLOSE, kernel) - L
-    L = L - np.clip(tophat - 3.0, 0, None) * 0.9 * strength + np.clip(blackhat - 3.0, 0, None) * 0.9 * strength
+    thr = cfg["lint_thr"]
+    L = L - np.clip(tophat - thr, 0, None) * 0.9 * strength + np.clip(blackhat - thr, 0, None) * 0.9 * strength
 
     # 2. Creases: guided filter smooths low-contrast shading, keeps high-contrast edges.
     ln = L / 100.0
-    base = guided_filter(ln, ln, max(4, round(size * 0.03)), 0.008)  # fine creases
-    base = guided_filter(base, base, max(6, round(size * 0.06)), 0.01)  # broad folds
+    r1, r2 = cfg["radii"]
+    e1, e2 = cfg["eps"]
+    base = guided_filter(ln, ln, max(4, round(size * r1)), e1)  # fine creases
+    base = guided_filter(base, base, max(6, round(size * r2)), e2)  # broad folds
+    if cfg["fold_pass"]:  # big folds from a garment that was crumpled or hung up
+        base = guided_filter(base, base, max(8, round(size * 0.14)), 0.03)
     fine_sigma = max(1.0, size / 1400)
     texture = ln - cv2.GaussianBlur(ln, (0, 0), fine_sigma)
     shading = (ln - base - texture) * 100.0  # crease shading, in L units
@@ -339,18 +364,19 @@ def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0) -> 
     soft_l = cv2.GaussianBlur(soft_l, (0, 0), max(1.0, size / 1200))
     grad = np.sqrt(cv2.Sobel(soft_l, cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(soft_l, cv2.CV_32F, 0, 1) ** 2) / 8.0
     grad = np.where(cv2.erode(inside.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, grad, 0)  # not the outline
-    reach = max(3, round(size * 0.03)) | 1
+    reach = max(3, round(size * cfg["edge_reach"])) | 1
     near_edge = cv2.dilate(grad, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
     near_edge = cv2.GaussianBlur(near_edge, (0, 0), reach / 3)
-    edge_ok = np.clip(1 - (near_edge * (size / 1000) - 1.5) / 1.5, 0, 1)  # L units per 1/1000 of the garment
-    crease_weight = np.clip(1 - (np.abs(shading) - 8.0) / 6.0, 0, 1) * edge_ok
-    s = 0.9 * min(strength, 1.0)
-    L = L - shading * crease_weight * s + texture * 15.0 * s
+    # L units per 1/1000 of the garment
+    edge_ok = np.clip(1 - (near_edge * (size / 1000) - cfg["edge_thr"]) / cfg["edge_ramp"], 0, 1)
+    crease_weight = np.clip(1 - (np.abs(shading) - cfg["crease_full"]) / cfg["crease_ramp"], 0, 1) * edge_ok
+    s = cfg["crease_amount"] * min(strength, 1.0)
+    L = L - shading * crease_weight * s + texture * (100.0 * cfg["texture"]) * s
 
     # 3. Uneven lighting across the garment.
     low = cv2.GaussianBlur(_fill_outside(L, inside, size * 0.02), (0, 0), size * 0.12)
     mean_l = float(L[inside].mean())
-    L = L - (low - mean_l) * 0.5 * min(strength, 1.0)
+    L = L - (low - mean_l) * cfg["light"] * min(strength, 1.0)
 
     # 4. Tone and colour.
     mean_l = float(L[inside].mean())
@@ -359,7 +385,7 @@ def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0) -> 
         L = L * (1 - 0.1 * strength)
     # Faded, muted colours are freshened most; already vivid ones barely change (and cannot clip out of gamut).
     chroma = np.sqrt(A * A + B * B)
-    chroma_gain = 1 + 0.18 * strength * (1 - np.clip(chroma / 55.0, 0, 1))
+    chroma_gain = 1 + cfg["chroma"] * strength * (1 - np.clip(chroma / 55.0, 0, 1))
     A, B = A * chroma_gain, B * chroma_gain
 
     # 5. Sharpen lightness.

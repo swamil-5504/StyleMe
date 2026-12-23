@@ -56,6 +56,32 @@ class StudioFinishTest(unittest.TestCase):
         out = imaging.studio_finish(rgb, np.ones((200, 200), np.float32))
         self.assertLess(out.mean(), rgb.mean() - 3)
 
+    def test_strong_irons_harder_but_keeps_print_and_hue(self):
+        rgb, mask = wrinkled_tee()
+        body = np.zeros_like(mask, bool)
+        body[240:340, 130:270] = True
+        lum = lambda im: cv2.cvtColor(im, cv2.COLOR_RGB2LAB)[..., 0].astype(np.float32)  # noqa: E731
+        std = imaging.studio_finish(rgb, mask)
+        strong = imaging.studio_finish(rgb, mask, level="strong")
+        self.assertLess(lum(strong)[body].std(), lum(std)[body].std())
+        self.assertGreater(int(strong[207, 200].min()), 200)  # print still white
+        self.assertGreater(int(strong[207, 200, 1]) - int(strong[225, 200, 1]), 140)
+        hue = lambda px: cv2.cvtColor(np.uint8([[px]]), cv2.COLOR_RGB2HSV)[0, 0, 0]  # noqa: E731
+        self.assertLessEqual(abs(int(hue(strong[300, 200])) - int(hue(rgb[300, 200]))), 5)
+
+    def test_strong_outline_is_smoother(self):
+        mask = tee_mask().astype(np.float32)
+        rng = np.random.default_rng(4)
+        jagged = mask.copy()
+        edge = cv2.morphologyEx(mask, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) > 0
+        ys, xs = np.nonzero(edge)
+        for y, x in zip(*[a[rng.choice(len(ys), 400, replace=False)] for a in (ys, xs)]):
+            jagged[max(0, y - 2) : y + 3, max(0, x - 2) : x + 3] = rng.integers(0, 2)
+        perimeter = lambda a: cv2.arcLength(  # noqa: E731
+            max(cv2.findContours((a > 0.5).astype(np.uint8), cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=len), True
+        )
+        self.assertLess(perimeter(imaging.smooth_silhouette(jagged, "strong")), perimeter(imaging.smooth_silhouette(jagged)))
+
     def test_zero_strength_is_identity(self):
         rgb, mask = wrinkled_tee()
         self.assertTrue(np.array_equal(imaging.studio_finish(rgb, mask, 0), rgb))

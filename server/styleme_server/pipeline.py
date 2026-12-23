@@ -42,14 +42,17 @@ class Result:
     timings: dict
 
 
-def _finish(rgb: np.ndarray, alpha: np.ndarray, kind: str, *, enhance: bool, straighten: bool) -> Garment:
+def _finish(
+    rgb: np.ndarray, alpha: np.ndarray, kind: str, *, enhance: bool, straighten: bool, finish: str = "standard"
+) -> Garment:
     steps: dict = {"coverage": round(float((alpha > 0.5).mean()), 4), "partial": imaging.touches_border(alpha)}
     if enhance:  # product-photo look: clean outline, then crease/lint/colour finish
-        alpha = imaging.smooth_silhouette(alpha)
+        alpha = imaging.smooth_silhouette(alpha, finish)
     colour = imaging.decontaminate(rgb, alpha)
     if enhance:
-        colour = imaging.studio_finish(colour, alpha)
+        colour = imaging.studio_finish(colour, alpha, level=finish)
     steps["enhanced"] = enhance
+    steps["finish"] = finish if enhance else "off"
     steps["view"] = "product"
     rgba = np.dstack([colour, (alpha * 255).round().astype(np.uint8)])
     rgba = imaging.crop_to_content(rgba, margin=4)  # crop first: straightening works on the garment only
@@ -175,7 +178,7 @@ class Pipeline:
 
     def process(
         self, rgb: np.ndarray, *, mode: str = "single", quality: str = "quality", enhance: bool = True,
-        straighten: bool = True,
+        straighten: bool = True, finish: str = "standard",
     ) -> Result:  # fmt: skip
         timings: dict[str, float] = {}
         t = time.perf_counter()
@@ -222,11 +225,11 @@ class Pipeline:
                 used = "flatlay"
                 for piece in pieces:
                     alpha = imaging.refine_alpha(rgb, piece, min_share=0.12, trim_thin=True)
-                    garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten))
+                    garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten, finish=finish))
             else:
                 used = "single"
                 alpha = imaging.refine_alpha(rgb, matte, trim_thin=True)
-                garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten))
+                garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten, finish=finish))
         lap("refine")
         for g in garments:
             self._tag(g)

@@ -229,11 +229,33 @@ export default function ProcessingSettings() {
           <View style={styles.flex}>
             <AppText variant="body">Clean up image</AppText>
             <AppText variant="caption" color="textMuted">
-              Light noise reduction and sharpening. Colours and wrinkles are left as they are.
+              Gives single garments a shop look: clean outline, softer creases, no lint, fresher colour. Hue, prints and
+              shape are kept.
             </AppText>
           </View>
           <Switch value={settings.enhance} onValueChange={(enhance) => settings.update({ enhance })} />
         </View>
+        {settings.enhance ? (
+          <View style={styles.steps}>
+            <AppText variant="bodyStrong">Clean-up strength</AppText>
+            <ChipGroup>
+              <Chip
+                label="Standard"
+                selected={settings.finish === 'standard'}
+                onPress={() => settings.update({ finish: 'standard' })}
+              />
+              <Chip
+                label="Strong"
+                selected={settings.finish === 'strong'}
+                onPress={() => settings.update({ finish: 'strong' })}
+              />
+            </ChipGroup>
+            <AppText variant="caption" color="textMuted">
+              Strong irons out wrinkles and frizzy edges much more, for very creased clothes. Fabric texture becomes
+              smoother; very fine details next to prints can soften.
+            </AppText>
+          </View>
+        ) : null}
       </ListSection>
     </ScrollView>
   );
