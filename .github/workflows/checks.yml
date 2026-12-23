@@ -1,8 +1,10 @@
 # Reusable set of mandatory checks. Called by pr-validation.yml (every PR to main) and main-validation.yml
 # (every push to main), so a PR is held to exactly the same bar main must keep.
 #
-# Core checks run on every call. Area-specific checks (AI Stylist gate, Android Gradle build, real ML models)
-# run on a PR only when that area changed; otherwise they are SKIPPED, which does not block the PR.
+# Core checks (install/lockfile, typecheck, lint, unit + integration tests, core regression suite, expo-doctor)
+# run on EVERY call. Area-specific checks run on a PR only when that area changed, otherwise they are SKIPPED
+# (which does not block the PR): bundle export (app code), native prebuild + Android build (native/config),
+# server tests + real ML models (server/), AI Stylist gate (stylist files).
 # main-validation.yml passes run_all: true, so main always runs everything.
 #
 # Rules: no `continue-on-error` on these jobs, no skipped tests. If a check fails, fix the code.
@@ -33,6 +35,7 @@ jobs:
     outputs:
       stylist: ${{ inputs.run_all || steps.filter.outputs.stylist == 'true' }}
       native: ${{ inputs.run_all || steps.filter.outputs.native == 'true' }}
+      app: ${{ inputs.run_all || steps.filter.outputs.app == 'true' }}
       server: ${{ inputs.run_all || steps.filter.outputs.server == 'true' }}
     steps:
       - uses: actions/checkout@v4
@@ -57,10 +60,18 @@ jobs:
               - 'metro.config.js'
               - 'plugins/**'
               - 'assets/**'
-              - '.github/workflows/checks.yml'
+            app:
+              - 'src/**'
+              - 'assets/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'app.json'
+              - 'app.config.*'
+              - 'metro.config.js'
+              - 'babel.config.js'
+              - 'tsconfig.json'
             server:
               - 'server/**'
-              - '.github/workflows/checks.yml'
 
   install:
     name: Install & lockfile
@@ -154,6 +165,8 @@ jobs:
 
   export:
     name: Production bundle export
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -168,6 +181,8 @@ jobs:
 
   native-config:
     name: Native config (${{ matrix.platform }})
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -216,6 +231,8 @@ jobs:
 
   server-tests:
     name: Processing server tests
+    needs: changes
+    if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:

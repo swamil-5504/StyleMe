@@ -34,19 +34,28 @@ Tracking issue: #3. Branch protection settings: [BRANCH_PROTECTION.md](BRANCH_PR
 iOS native compilation happens in EAS (cloud). GitHub validates iOS through prebuild plus the iOS JS bundle,
 so no Mac or Xcode is needed.
 
-### Area-specific checks: only when that area changes
+### What runs on a PR
 
-On a PR, these run only if the PR touches their files. Otherwise they show as **skipped**, which does not block
-the merge. On `main` they always run (`run_all: true`).
+**Always**, on every PR (each about 30–60 s, all in parallel): Install & lockfile, Typecheck & lint, Unit &
+integration tests, Regression tests (core app), Expo config & doctor, and the security workflow.
 
-| Job                                                   | Runs when the PR changes                                                                                                           |
-| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| AI Stylist checks (stylist tests must exist and pass) | `src/features/stylist/**`, `src/ml/recommendations/**`, the stylist tab, `src/app/outfit/**`, the outfit repository, stylist tests |
-| Android build (debug APK)                             | `package.json`, the lockfile, `app.json`, `eas.json`, `metro.config.js`, `plugins/**`, `assets/**`                                 |
-| ML models load & infer                                | `server/**`                                                                                                                        |
+**Only when relevant files change**. Otherwise the job shows as **skipped**, which does not block the merge:
+
+| Job                                                      | Runs when the PR changes                                                                                                           |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Production bundle export                                 | `src/**`, `assets/**`, `package.json`, the lockfile, `app.json`, `metro.config.js`, `babel.config.js`, `tsconfig.json`             |
+| Native config (ios / android), Android build (debug APK) | `package.json`, the lockfile, `app.json`, `eas.json`, `metro.config.js`, `plugins/**`, `assets/**`                                 |
+| Processing server tests, ML models load & infer          | `server/**`                                                                                                                        |
+| AI Stylist checks (stylist tests must exist and pass)    | `src/features/stylist/**`, `src/ml/recommendations/**`, the stylist tab, `src/app/outfit/**`, the outfit repository, stylist tests |
+
+**On `main` everything runs** after every merge (`run_all: true`). That also catches anything a skipped job
+would have found, for example a PR that only edits a workflow file.
 
 All Jest tests, stylist tests included, still run on **every** PR in _Unit & integration tests_. They are fast,
 and a change elsewhere (for example to the wardrobe) can break the stylist.
+
+Speed: jobs start in parallel and restore `node_modules` from a cache keyed on `package-lock.json`. Only the
+lockfile job runs a real `npm ci`. Gradle and the ONNX models are cached too.
 
 ## Regression suite (`tests/regression/`)
 
