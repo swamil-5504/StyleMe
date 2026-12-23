@@ -73,7 +73,15 @@
     "format": "prettier --write .",
     "test": "jest",
     "check": "npm run typecheck && npm run lint && npm test -- --ci",
-    "server": "node scripts/server.mjs"
+    "server": "node scripts/server.mjs",
+    "test:ci": "jest --ci",
+    "test:unit": "jest --ci --testPathIgnorePatterns=node_modules --testPathIgnorePatterns=.expo --testPathIgnorePatterns=regression",
+    "test:regression": "jest --ci regression",
+    "config:check": "expo config --type public --json",
+    "doctor": "npx --yes expo-doctor@latest",
+    "export:check": "expo export --platform all --output-dir dist",
+    "server:test": "cd server && python -m unittest discover -s tests -v",
+    "verify": "npm run typecheck && npm run lint && npm run test:ci && npm run doctor && npm run export:check"
   },
   "private": true,
   "jest": {
@@ -81,6 +89,9 @@
     "testPathIgnorePatterns": [
       "/node_modules/",
       "/.expo/"
-    ]
+    ],
+    "moduleNameMapper": {
+      "^react-native-reanimated/mock$": "<rootDir>/tests/mocks/reanimated.ts"
+    }
   }
 }
