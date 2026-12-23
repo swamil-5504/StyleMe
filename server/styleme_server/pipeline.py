@@ -16,13 +16,23 @@ from .ml import GARMENT_GROUPS, PERSON_LABELS, GarmentParser, Segmenter, Tagger
 MIN_AREA = {"top": 0.01, "bottom": 0.01, "dress": 0.015, "shoes": 0.0015, "hat": 0.003, "bag": 0.004, "scarf": 0.003}
 
 
+# Extra room around a worn garment in its on-model frame, as a share of the garment's size. Small items get more
+# so the frame shows enough of the wearer to make sense (a shoe alone in a big frame looks lost).
+FRAME_PAD = {"top": 0.12, "dress": 0.08, "bottom": 0.1, "shoes": 0.6, "hat": 0.6, "bag": 0.35, "scarf": 0.35}
+
+
 @dataclass
 class Garment:
     kind: str  # "item" for single-garment photos, else the parser group ("top", "bottom", "shoes", ...)
-    rgba: np.ndarray  # straightened, cropped, transparent master
+    rgba: np.ndarray  # transparent master shown in the closet (for worn garments: the wearer framed on the garment)
     preview: np.ndarray  # RGB on the catalogue backdrop
     steps: dict = field(default_factory=dict)
     tags: dict = field(default_factory=dict)
+    cutout: np.ndarray | None = None  # the garment alone, when `rgba` shows more (used for colour and tags)
+
+    @property
+    def garment_rgba(self) -> np.ndarray:
+        return self.rgba if self.cutout is None else self.cutout
 
 
 @dataclass
@@ -34,10 +44,13 @@ class Result:
 
 def _finish(rgb: np.ndarray, alpha: np.ndarray, kind: str, *, enhance: bool, straighten: bool) -> Garment:
     steps: dict = {"coverage": round(float((alpha > 0.5).mean()), 4), "partial": imaging.touches_border(alpha)}
+    if enhance:  # product-photo look: clean outline, then crease/lint/colour finish
+        alpha = imaging.smooth_silhouette(alpha)
     colour = imaging.decontaminate(rgb, alpha)
     if enhance:
-        colour = imaging.enhance(colour, alpha)
+        colour = imaging.studio_finish(colour, alpha)
     steps["enhanced"] = enhance
+    steps["view"] = "product"
     rgba = np.dstack([colour, (alpha * 255).round().astype(np.uint8)])
     rgba = imaging.crop_to_content(rgba, margin=4)  # crop first: straightening works on the garment only
     if straighten:
@@ -47,6 +60,35 @@ def _finish(rgb: np.ndarray, alpha: np.ndarray, kind: str, *, enhance: bool, str
             rgba = imaging.crop_to_content(imaging.rotate_rgba(rgba, s.angle), margin=4)
     steps["low_resolution"] = max(rgba.shape[:2]) < 400
     return Garment(kind=kind, rgba=rgba, preview=imaging.compose_preview(rgba), steps=steps)
+
+
+def _on_model(person_rgba: np.ndarray, rgb: np.ndarray, alpha: np.ndarray, kind: str, enhance: bool) -> Garment:
+    """A worn garment shown the way shops show clothes on a model: the wearer (background removed) framed around
+    the garment, so nothing looks cut out or empty. The garment-only cut-out is kept for colour and tags."""
+    steps: dict = {
+        "coverage": round(float((alpha > 0.5).mean()), 4),
+        "partial": imaging.touches_border(alpha),
+        "enhanced": enhance,
+        "view": "on_model",
+    }
+    ys, xs = np.nonzero(alpha > 0.5)
+    box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
+    window = imaging.frame_window(box, alpha.shape, FRAME_PAD.get(kind, 0.15))
+    framed = imaging.cut_window(person_rgba, window)
+    cutout = np.dstack([imaging.decontaminate(rgb, alpha), (alpha * 255).round().astype(np.uint8)])
+    cutout = imaging.crop_to_content(cutout, margin=4)
+    steps["low_resolution"] = max(box[2] - box[0], box[3] - box[1]) < 400
+    return Garment(kind=kind, rgba=framed, preview=imaging.compose_framed(framed), steps=steps, cutout=cutout)
+
+
+def _person_rgba(rgb: np.ndarray, matte: np.ndarray, enhance: bool) -> np.ndarray:
+    """The whole wearer on a transparent background, lightly cleaned up (natural look: skin and faces untouched
+    by the garment finish)."""
+    alpha = imaging.refine_alpha(rgb, matte, min_share=0.15, edge_scale=1.5)
+    colour = imaging.decontaminate(rgb, alpha)
+    if enhance:
+        colour = imaging.enhance(colour, alpha)
+    return np.dstack([colour, (alpha * 255).round().astype(np.uint8)])
 
 
 def _split_flatlay(prob: np.ndarray) -> list[np.ndarray]:
@@ -118,7 +160,9 @@ class Pipeline:
         return self.segmenters[quality]
 
     def _tag(self, garment: Garment) -> None:
-        emb = self.tagger.embed_image(garment.preview)
+        # Tag the garment alone: the wearer's other clothes in an on-model frame would confuse the classifier.
+        image = garment.preview if garment.cutout is None else imaging.compose_preview(garment.cutout)
+        emb = self.tagger.embed_image(image)
         allowed = None
         if garment.kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
             groups = PARSER_GROUP_TO_CATEGORY_GROUPS[garment.kind]
@@ -153,6 +197,7 @@ class Pipeline:
         lap("segment")
         if person:
             used = "worn"
+            person_rgba = _person_rgba(rgb, matte, enhance)
             probs, labels = _reconcile_upper_body(probs, labels)
             for group, ids in GARMENT_GROUPS.items():
                 hit = np.isin(labels, ids)
@@ -169,8 +214,8 @@ class Pipeline:
                 alpha = np.clip((alpha - 0.25) / 0.7, 0, 1).astype(np.float32)
                 if (alpha > 0.5).mean() < MIN_AREA[group] * 0.5:
                     continue
-                # Worn garments are not straightened: the wearer, not the garment, sets the angle.
-                garments.append(_finish(rgb, alpha, group, enhance=enhance, straighten=False))
+                # Shown on the wearer (not straightened: the wearer, not the garment, sets the angle).
+                garments.append(_on_model(person_rgba, rgb, alpha, group, enhance))
         else:
             pieces = _split_flatlay(matte) if mode == "outfit" else []
             if len(pieces) > 1:

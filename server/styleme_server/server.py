@@ -19,6 +19,8 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import cv2
+
 from . import __version__, imaging, models
 from .labels import PROMPTS
 from .ml import GarmentParser, Segmenter, Tagger
@@ -94,8 +96,8 @@ class State:
 
 
 def garment_json(g) -> dict:
-    w, h, sample = imaging.color_sample(g.rgba)
-    thumb = imaging.compose_preview(g.rgba, imaging.THUMB_SIZE)
+    w, h, sample = imaging.color_sample(g.garment_rgba)  # colour of the garment only, not the wearer
+    thumb = cv2.resize(g.preview, imaging.THUMB_SIZE, interpolation=cv2.INTER_AREA)
     return {
         "kind": g.kind,
         "master": {"png": b64(imaging.encode_png(g.rgba)), "width": g.rgba.shape[1], "height": g.rgba.shape[0]},

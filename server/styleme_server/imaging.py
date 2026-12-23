@@ -1,7 +1,8 @@
 """Model-independent image operations: loading, mask refinement, straightening, cropping, enhancement, composition.
 
 Everything here is deterministic and works on numpy arrays, so it is unit-tested without the ML models.
-Design rules (from the product spec): never invent fabric, never change the garment's colour, never distort it.
+Design rules: never invent fabric and never distort the garment. The "studio finish" deliberately makes a garment
+look newly bought (crisper outline, softer creases, no lint, fresher colour) but keeps its hue, prints and shape.
 """
 
 from __future__ import annotations
@@ -261,8 +262,176 @@ def enhance(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(lab, cv2.COLOR_LAB2RGB)
 
 
+def smooth_silhouette(alpha: np.ndarray) -> np.ndarray:
+    """Turns a frizzy, jagged cut-out edge into the clean outline of a product photo.
+
+    A small morphological opening removes loose fibres and fuzz, then blurring and re-thresholding at 0.5 smooths
+    stair-steps, while the garment's shape (sleeves, collar, openings) stays where it was. A narrow ramp keeps the
+    edge anti-aliased.
+    """
+    size = max(alpha.shape)
+    # Opening removes fibres and fuzz up to ~1% of the photo thick; real parts of the garment are far wider.
+    k = max(3, round(size / 160)) | 1
+    solid = cv2.morphologyEx((alpha > 0.5).astype(np.uint8), cv2.MORPH_OPEN, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    if solid.any():
+        solid = keep_main_components(solid, 0.08)
+        alpha = alpha * (cv2.dilate(solid, np.ones((3, 3), np.uint8)) > 0)
+    sigma = max(1.0, size / 650)
+    blurred = cv2.GaussianBlur(alpha.astype(np.float32), (0, 0), sigma)
+    out = np.clip((blurred - 0.5) / 0.24 + 0.5, 0, 1)
+    out[out < 0.02] = 0
+    out[out > 0.98] = 1
+    return out.astype(np.float32)
+
+
+def _fill_outside(channel: np.ndarray, inside: np.ndarray, sigma: float) -> np.ndarray:
+    """Extends the garment's values past its edge so large filters do not pull the background into the rim."""
+    w = inside.astype(np.float32)
+    num = cv2.GaussianBlur(channel * w, (0, 0), sigma)
+    den = cv2.GaussianBlur(w, (0, 0), sigma)
+    filled = num / np.maximum(den, 1e-4)
+    far = den < 1e-3
+    if far.any():
+        filled[far] = float(channel[inside].mean()) if inside.any() else 0.0
+    return np.where(inside, channel, filled).astype(np.float32)
+
+
+def studio_finish(rgb: np.ndarray, alpha: np.ndarray, strength: float = 1.0) -> np.ndarray:
+    """Makes a garment photo look like a new item in an online shop, without inventing fabric.
+
+    1. Lint and pilling: tiny bright specks on dark fabric (and dark specks on light fabric) are removed.
+    2. Creases: soft shading from wrinkles is flattened with an edge-preserving filter, so seams, prints and logos
+       (strong edges) stay sharp while the fine weave texture is put back on top.
+    3. Uneven light: a slow light-to-dark gradient across the garment is evened out.
+    4. Colour: slightly more contrast and chroma, and faded blacks are deepened, like unwashed fabric. Hue is kept.
+    5. A light sharpen for a crisp catalogue look.
+    """
+    if strength <= 0:
+        return rgb
+    inside = alpha > 0.5
+    if inside.sum() < 64:
+        return rgb
+    h, w = alpha.shape
+    size = max(h, w)
+    lab = cv2.cvtColor(rgb.astype(np.float32) / 255.0, cv2.COLOR_RGB2LAB)  # L 0..100, a/b about -128..127
+    L, A, B = lab[..., 0], lab[..., 1], lab[..., 2]
+    L = _fill_outside(L, inside, size * 0.01)
+
+    # 1. Lint / pilling.
+    k = max(3, round(size / 400)) | 1
+    kernel = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k))
+    tophat = L - cv2.morphologyEx(L, cv2.MORPH_OPEN, kernel)
+    blackhat = cv2.morphologyEx(L, cv2.MORPH_CLOSE, kernel) - L
+    L = L - np.clip(tophat - 3.0, 0, None) * 0.9 * strength + np.clip(blackhat - 3.0, 0, None) * 0.9 * strength
+
+    # 2. Creases: guided filter smooths low-contrast shading, keeps high-contrast edges.
+    ln = L / 100.0
+    base = guided_filter(ln, ln, max(4, round(size * 0.03)), 0.008)  # fine creases
+    base = guided_filter(base, base, max(6, round(size * 0.06)), 0.01)  # broad folds
+    fine_sigma = max(1.0, size / 1400)
+    texture = ln - cv2.GaussianBlur(ln, (0, 0), fine_sigma)
+    shading = (ln - base - texture) * 100.0  # crease shading, in L units
+    # Creases are soft and low-contrast. Prints, logos and seams have crisp edges, so the area around any crisp
+    # edge is protected, as is anything far brighter or darker than its surroundings.
+    k2 = max(3, round(size / 200)) | 1  # specks smaller than this are not "prints"
+    k2e = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k2, k2))
+    soft_l = cv2.morphologyEx(cv2.morphologyEx(L, cv2.MORPH_OPEN, k2e), cv2.MORPH_CLOSE, k2e)
+    soft_l = cv2.GaussianBlur(soft_l, (0, 0), max(1.0, size / 1200))
+    grad = np.sqrt(cv2.Sobel(soft_l, cv2.CV_32F, 1, 0) ** 2 + cv2.Sobel(soft_l, cv2.CV_32F, 0, 1) ** 2) / 8.0
+    grad = np.where(cv2.erode(inside.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0, grad, 0)  # not the outline
+    reach = max(3, round(size * 0.03)) | 1
+    near_edge = cv2.dilate(grad, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (reach, reach)))
+    near_edge = cv2.GaussianBlur(near_edge, (0, 0), reach / 3)
+    edge_ok = np.clip(1 - (near_edge * (size / 1000) - 1.5) / 1.5, 0, 1)  # L units per 1/1000 of the garment
+    crease_weight = np.clip(1 - (np.abs(shading) - 8.0) / 6.0, 0, 1) * edge_ok
+    s = 0.9 * min(strength, 1.0)
+    L = L - shading * crease_weight * s + texture * 15.0 * s
+
+    # 3. Uneven lighting across the garment.
+    low = cv2.GaussianBlur(_fill_outside(L, inside, size * 0.02), (0, 0), size * 0.12)
+    mean_l = float(L[inside].mean())
+    L = L - (low - mean_l) * 0.5 * min(strength, 1.0)
+
+    # 4. Tone and colour.
+    mean_l = float(L[inside].mean())
+    L = mean_l + (L - mean_l) * (1 + 0.12 * strength)
+    if mean_l < 40:  # faded black / navy: deepen towards a new-fabric black
+        L = L * (1 - 0.1 * strength)
+    # Faded, muted colours are freshened most; already vivid ones barely change (and cannot clip out of gamut).
+    chroma = np.sqrt(A * A + B * B)
+    chroma_gain = 1 + 0.18 * strength * (1 - np.clip(chroma / 55.0, 0, 1))
+    A, B = A * chroma_gain, B * chroma_gain
+
+    # 5. Sharpen lightness.
+    blur = cv2.GaussianBlur(L, (0, 0), max(1.0, size / 1600))
+    L = L + (L - blur) * 0.5 * strength
+
+    out = cv2.merge([np.clip(L, 0, 100), np.clip(A, -127, 127), np.clip(B, -127, 127)])
+    out = cv2.cvtColor(out, cv2.COLOR_LAB2RGB)
+    return (np.clip(out, 0, 1) * 255).round().astype(np.uint8)
+
+
 # ---------------------------------------------------------------------------------------------------------------
 # Composition
+
+
+def frame_window(
+    box: tuple[int, int, int, int], image_shape: tuple[int, int], pad: float, aspect: float = PREVIEW_SIZE[0] / PREVIEW_SIZE[1]
+) -> tuple[int, int, int, int]:
+    """A window (x0, y0, x1, y1) of the given aspect around `box` plus `pad` of its size on each side.
+
+    The window may extend past the photo; `cut_window` pads that part with transparency. It is moved inside the
+    photo where possible so the frame shows as much of the real picture as it can.
+    """
+    x0, y0, x1, y1 = box
+    bw, bh = x1 - x0, y1 - y0
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
+    ww, wh = bw * (1 + 2 * pad), bh * (1 + 2 * pad)
+    if ww / wh < aspect:
+        ww = wh * aspect
+    else:
+        wh = ww / aspect
+    ih, iw = image_shape
+    nx0, ny0 = cx - ww / 2, cy - wh / 2
+    if ww <= iw:
+        nx0 = min(max(nx0, 0), iw - ww)
+    if wh <= ih:
+        ny0 = min(max(ny0, 0), ih - wh)
+    return round(nx0), round(ny0), round(nx0 + ww), round(ny0 + wh)
+
+
+def cut_window(rgba: np.ndarray, window: tuple[int, int, int, int]) -> np.ndarray:
+    """Crops `window` out of `rgba`, padding any part outside the image with transparent pixels."""
+    x0, y0, x1, y1 = window
+    h, w = rgba.shape[:2]
+    out = np.zeros((y1 - y0, x1 - x0, 4), np.uint8)
+    sx0, sy0, sx1, sy1 = max(0, x0), max(0, y0), min(w, x1), min(h, y1)
+    if sx1 > sx0 and sy1 > sy0:
+        out[sy0 - y0 : sy1 - y0, sx0 - x0 : sx1 - x0] = rgba[sy0:sy1, sx0:sx1]
+    return out
+
+
+def compose_framed(rgba: np.ndarray, size: tuple[int, int] = PREVIEW_SIZE) -> np.ndarray:
+    """Places an already framed picture (e.g. the wearer, cropped around one garment) edge to edge on the backdrop,
+    like an on-model shot in an online shop: no extra padding, so the person runs naturally off the frame."""
+    cw, ch = size
+    h, w = rgba.shape[:2]
+    interp = cv2.INTER_AREA if w > cw else cv2.INTER_CUBIC
+    a_src = rgba[..., 3].astype(np.float32) / 255
+    premult = cv2.resize(rgba[..., :3].astype(np.float32) * a_src[..., None], (cw, ch), interpolation=interp)
+    alpha = np.clip(cv2.resize(a_src, (cw, ch), interpolation=interp), 0, 1)
+    return _on_backdrop(premult, alpha)
+
+
+def _on_backdrop(premult: np.ndarray, alpha_full: np.ndarray) -> np.ndarray:
+    ch, cw = alpha_full.shape
+    canvas = np.empty((ch, cw, 3), np.float32)
+    canvas[:] = BACKDROP
+    shadow = np.roll(alpha_full, round(ch * 0.008), axis=0)
+    shadow = cv2.GaussianBlur(shadow, (0, 0), ch * 0.012) * 0.16
+    canvas *= (1 - shadow)[..., None]
+    out = premult + canvas * (1 - alpha_full[..., None])
+    return out.clip(0, 255).astype(np.uint8)
 
 
 def compose_preview(rgba: np.ndarray, size: tuple[int, int] = PREVIEW_SIZE) -> np.ndarray:
@@ -277,19 +446,12 @@ def compose_preview(rgba: np.ndarray, size: tuple[int, int] = PREVIEW_SIZE) -> n
     premult = cv2.resize(rgba[..., :3].astype(np.float32) * a_src[..., None], (nw, nh), interpolation=interp)
     a_small = np.clip(cv2.resize(a_src, (nw, nh), interpolation=interp), 0, 1)
     x0, y0 = (cw - nw) // 2, (ch - nh) // 2
-
-    canvas = np.empty((ch, cw, 3), np.float32)
-    canvas[:] = BACKDROP
     alpha_full = np.zeros((ch, cw), np.float32)
     alpha_full[y0 : y0 + nh, x0 : x0 + nw] = a_small
-    # Shadow: the silhouette, offset slightly down, blurred, at low opacity.
-    shadow = np.roll(alpha_full, round(ch * 0.008), axis=0)
-    shadow = cv2.GaussianBlur(shadow, (0, 0), ch * 0.012) * 0.16
-    canvas *= (1 - shadow)[..., None]
-    fg = np.zeros_like(canvas)
+    fg = np.zeros((ch, cw, 3), np.float32)
     fg[y0 : y0 + nh, x0 : x0 + nw] = premult
-    out = fg + canvas * (1 - alpha_full[..., None])
-    return out.clip(0, 255).astype(np.uint8)
+    # Shadow: the silhouette, offset slightly down, blurred, at low opacity.
+    return _on_backdrop(fg, alpha_full)
 
 
 def encode_png(rgba: np.ndarray) -> bytes:
