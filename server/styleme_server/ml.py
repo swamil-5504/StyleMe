@@ -80,17 +80,53 @@ class GarmentParser:
         self._session = _session(models.ensure(models.GARMENT_PARSER)[0])
         self._lock = threading.Lock()
 
-    def probabilities(self, rgb: np.ndarray) -> np.ndarray:
-        """Softmax probabilities, shape (labels, H, W), at the image's own resolution."""
-        h, w = rgb.shape[:2]
-        x = cv2.resize(rgb, (512, 512), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
+    def _logits(self, rgb: np.ndarray, size_hw: tuple[int, int]) -> np.ndarray:
+        x = cv2.resize(rgb, (size_hw[1], size_hw[0]), interpolation=cv2.INTER_AREA).astype(np.float32) / 255.0
         x = ((x - IMAGENET_MEAN) / IMAGENET_STD).transpose(2, 0, 1)[None]
         with self._lock:
-            logits = self._session.run(None, {"pixel_values": x})[0][0]
-        logits = logits - logits.max(axis=0, keepdims=True)
-        probs = np.exp(logits)
-        probs /= probs.sum(axis=0, keepdims=True)
-        return np.stack([cv2.resize(p, (w, h), interpolation=cv2.INTER_LINEAR) for p in probs])
+            return self._session.run(None, {"pixel_values": x})[0][0]
+
+    @staticmethod
+    def _softmax_at(logits: np.ndarray, w: int, h: int) -> np.ndarray:
+        # Upsample the logits (not the probabilities) and then normalise: boundaries between labels stay sharp.
+        up = np.stack([cv2.resize(l, (w, h), interpolation=cv2.INTER_LINEAR) for l in logits])
+        up -= up.max(axis=0, keepdims=True)
+        np.exp(up, out=up)
+        up /= up.sum(axis=0, keepdims=True)
+        return up
+
+    def probabilities(self, rgb: np.ndarray, focus: bool = True, focus_size: int = 1024) -> np.ndarray:
+        """Softmax probabilities, shape (labels, H, W), at the image's own resolution.
+
+        Two passes: a quick 512x512 look at the whole photo finds the person (or garment), then a second pass on
+        a crop around them at up to `focus_size` px on the long side, keeping the aspect ratio. A person who fills
+        only part of the photo gets several times more model pixels, which is what makes worn-garment edges sharp.
+        """
+        h, w = rgb.shape[:2]
+        probs = self._softmax_at(self._logits(rgb, (512, 512)), w, h)
+        if not focus:
+            return probs
+        labels = probs.argmax(axis=0)
+        # The detailed pass only matters for photos of a person (garments cut out of an outfit).
+        if np.isin(labels, PERSON_LABELS).mean() < 0.01:
+            return probs
+        fg = labels != 0
+        ys, xs = np.where(fg)
+        m = int(0.05 * max(h, w))
+        y0, y1 = max(0, ys.min() - m), min(h, ys.max() + 1 + m)
+        x0, x1 = max(0, xs.min() - m), min(w, xs.max() + 1 + m)
+        ch, cw = y1 - y0, x1 - x0
+        # Long side up to `focus_size`, and at most ~0.6 MP so CPU time stays around 1.5 s.
+        scale = min(focus_size / max(ch, cw), 2.0, (600_000 / (ch * cw)) ** 0.5)
+        size = (max(64, round(ch * scale / 32) * 32), max(64, round(cw * scale / 32) * 32))
+        crop = self._softmax_at(self._logits(rgb[y0:y1, x0:x1], size), cw, ch)
+        out = np.zeros_like(probs)
+        out[0] = 1.0
+        out[:, y0:y1, x0:x1] = crop
+        return out
+
+
+SKIN_LABELS = (11, 12, 13, 14, 15)  # face, legs, arms: never part of a garment
 
 
 CLIP_MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
