@@ -1,0 +1,74 @@
+# Image processing & clothing intelligence (v0.4–v0.5)
+
+## Why a PC server
+
+Expo Go (the only way to run StyleMe on an iPhone without a paid Apple Developer account) cannot load custom native
+ML runtimes such as Core ML or ONNX Runtime. Segmentation models therefore run in a small Python server on the
+user's own PC (`server/`), reached over the local Wi-Fi. When a development build becomes possible (paid Apple
+account), the same `ImageProcessor` steps can move on-device (Core ML / ONNX Runtime Mobile) behind the same client
+interface, with no change to the app's screens or data.
+
+Privacy: the phone sends photos only to the PC the user paired with (pairing is the explicit consent). The server
+processes in memory and writes nothing to disk; every request needs the pairing code (`X-StyleMe-Token`), which the
+app keeps in the iOS Keychain / Android Keystore.
+
+## Pipeline (server/styleme_server)
+
+1. **Ingest** (`imaging.load_image`): decode, apply EXIF orientation, cap at 2048 px, reject corrupt input.
+   The app has already re-encoded HEIC to JPEG.
+2. **Person check** (`ml.GarmentParser`, SegFormer-B2 ATR labels): if hair/face/arms/legs cover ≥ 1 % of the photo
+   it is treated as a photo of someone wearing an outfit, whatever mode was chosen.
+3. **Background matte** (`ml.Segmenter`): IS-Net (fast) or BiRefNet (quality) salient-object segmentation.
+4. **Garments**
+   - Worn: per group (top, bottom, dress, shoes, hat, bag, scarf) take the parser's probabilities, sharpen them,
+     intersect with the finer background matte for the outer outline, tighten the edge. A torso labelled partly
+     "dress" and partly "top" is reconciled into one garment. Worn garments are not straightened.
+   - Flat lay ("Outfit or several" mode, no person): the matte is split into separate pieces; two similar,
+     side-by-side pieces (a pair of shoes) stay together.
+   - Single: one garment.
+5. **Refine** (`imaging.refine_alpha`): keep main regions (drops specks, keeps the second shoe), fill pinholes but not
+   real openings, trim thin protrusions such as hanger hooks, guided filter so edges follow the fabric,
+   colour decontamination of edge pixels.
+6. **Straighten** (`imaging.estimate_straightening`): search −20°…20° for the rotation that makes the silhouette most
+   mirror-symmetric; apply only if symmetry ≥ 0.80 and improves by ≥ 0.03. Perspective is never warped: it cannot be
+   estimated reliably from one garment mask, and warping would distort the garment.
+7. **Enhance** (optional): bilateral denoise, gentle CLAHE + unsharp mask on lightness only, with the garment's mean
+   lightness restored, so colour is unchanged. **Wrinkles are not removed**: doing so requires generating fabric,
+   which the product rules forbid.
+8. **Outputs** per garment: transparent PNG master (never flattened), 1024×1280 preview on #E9E9E9 with a soft
+   contact shadow (premultiplied-alpha resize: no fringes), 512×640 thumbnail, 64 px RGBA colour sample, and flags
+   (`partial` = runs off the photo, `low_resolution`, coverage).
+9. **Tags** (`ml.Tagger`, FashionCLIP zero-shot): category (restricted to the parser group in worn mode), pattern,
+   material, sleeve, fit, style, each a softmax over averaged prompt variants (`labels.py`).
+
+## On the phone (src/ml)
+
+- `color/extractColors.ts`: CIELAB k-means (deterministic initialisation), CIEDE2000 matching to several reference
+  shades per named colour, folding of shadow/highlight clusters into the fabric colour, multicolour detection and a
+  confidence score. Uses the server's cut-out sample, or without a server a 64 px copy of the photo with the
+  background estimated from its border.
+- `classification/ruleClassifier.ts` (`ClothingClassifier`): turns tags + colours into catalogue values. Answers below
+  a threshold are dropped or marked "Please check"; formality and seasons come from transparent category, style and
+  material rules. The category confidence is stored as `classification_confidence`.
+
+## Model choice
+
+| Candidate | Result | Decision |
+|---|---|---|
+| BiRefNet general (Swin-T, MIT) | Best edges; ~10 s per photo on a Ryzen 7 CPU; DirectML GPU run failed on this model | Optional "Best edges" |
+| IS-Net general (Apache-2.0) | Close quality on garments, ~0.9 s | Default |
+| U²-Net (Apache-2.0) | Older, softer edges than IS-Net | Not used |
+| RMBG-1.4 | CC BY-NC licence (non-commercial) | Excluded |
+| SegFormer-B2 clothes | Separates upper clothes, pants, skirt, dress, shoes, bag, hat, scarf on people | Used for outfit photos; licence restricts to personal use |
+| FashionCLIP (MIT) | Correct category on all evaluation garments except one ambiguous worn bottom | Used for tags |
+
+Evaluation set: freely licensed Wikimedia Commons photos (product tee, tee worn, shirt on a hanger, two full-body
+outfit photos, close-up jeans). Known failure: when a garment fills the entire frame (close-up), the salient model
+can keep only a detail such as a label; the app shows the result and the original before saving.
+
+## Known limitations
+
+- Upper-body layers (a jacket over a tee) come out as one "top": the parser has a single upper-clothes label.
+- Parts of a worn garment hidden by arms, hair or a bag are not recreated.
+- Small garments in large scenes are soft (flagged "low resolution").
+- Mid-blue denim with deep folds can be named "navy"; the colour is editable.

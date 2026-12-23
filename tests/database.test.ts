@@ -140,6 +140,29 @@ describe('wardrobeRepository', () => {
     expect((await repo.listItems('u1')).map((i: { id: string }) => i.id)).toEqual(['c1']);
   });
 
+  it('stores processed images, confidence and the processing record', async () => {
+    const { repo } = await setup();
+    const item = await repo.createItem(
+      'u1',
+      'c1',
+      draft(),
+      { ...images('c1'), transparentPath: 'wardrobe/c1/master.png', previewPath: 'wardrobe/c1/preview.jpg' },
+      { id: 'j1', stage: 'processed', status: 'completed' },
+      1.7,
+    );
+    expect(item.transparentImagePath).toBe('wardrobe/c1/master.png');
+    expect(item.classificationConfidence).toBe(1);
+    expect(await repo.latestJob('u1', 'c1')).toEqual({ stage: 'processed', status: 'completed', error: null });
+    await repo.replaceImages('u1', 'c1', images('c1-v2'), {
+      id: 'j2',
+      stage: 'background-removal',
+      status: 'failed',
+      error: 'unreachable',
+    });
+    expect(await repo.latestJob('u1', 'c1')).toMatchObject({ status: 'failed', error: 'unreachable' });
+    expect(await repo.latestJob('u2', 'c1')).toBeNull();
+  });
+
   it('scopes every operation to the owning user', async () => {
     const { repo } = await setup();
     await repo.createItem('u1', 'c1', draft(), images('c1'), 'j1');

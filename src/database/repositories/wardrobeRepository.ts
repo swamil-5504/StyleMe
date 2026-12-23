@@ -11,6 +11,15 @@ export type ItemImages = {
   height: number | null;
 };
 
+/** The processing record stored with an image change. A bare id means a completed local ingest. */
+export type JobInput = string | { id: string; stage: string; status: 'completed' | 'failed'; error?: string | null };
+
+function jobRecord(job: JobInput) {
+  return typeof job === 'string'
+    ? { id: job, stage: 'ingest', status: 'completed' as const, error: null }
+    : { error: null, ...job };
+}
+
 type ItemRow = {
   id: string;
   user_id: string;
@@ -127,15 +136,17 @@ export function createWardrobeRepository(db: Database) {
       id: string,
       draft: ValidDraft,
       images: ItemImages,
-      jobId: string,
+      job: JobInput,
+      confidence: number | null = null,
     ): Promise<ClothingItem> {
+      const j = jobRecord(job);
       await db.withTransactionAsync(async () => {
         await db.runAsync(
           `INSERT INTO clothing_items (
              id, user_id, name, category, subcategory, primary_color, secondary_colors, pattern, material, fit,
              sleeve_length, season, style_tags, tags, formality_score, original_image_path, transparent_image_path,
-             preview_image_path, thumbnail_path, image_width, image_height
-           ) VALUES (${placeholders(21)})`,
+             preview_image_path, thumbnail_path, image_width, image_height, classification_confidence
+           ) VALUES (${placeholders(22)})`,
           id,
           userId,
           draft.name,
@@ -157,11 +168,15 @@ export function createWardrobeRepository(db: Database) {
           images.thumbnailPath,
           images.width,
           images.height,
+          confidence === null ? null : Math.min(1, Math.max(0, confidence)),
         );
         await db.runAsync(
-          `INSERT INTO processing_jobs (id, clothing_item_id, status, processing_stage) VALUES (?, ?, 'completed', 'ingest')`,
-          jobId,
+          `INSERT INTO processing_jobs (id, clothing_item_id, status, processing_stage, error_message) VALUES (?, ?, ?, ?, ?)`,
+          j.id,
           id,
+          j.status,
+          j.stage,
+          j.error,
         );
       });
       const created = await getItem(userId, id);
@@ -199,7 +214,8 @@ export function createWardrobeRepository(db: Database) {
     },
 
     /** Points the item at new image files. Returns the previous paths so the caller can delete those files. */
-    async replaceImages(userId: string, id: string, images: ItemImages, jobId: string): Promise<string[]> {
+    async replaceImages(userId: string, id: string, images: ItemImages, job: JobInput): Promise<string[]> {
+      const j = jobRecord(job);
       const before = await getItem(userId, id);
       if (!before) throw new Error('Item not found');
       await db.withTransactionAsync(async () => {
@@ -217,9 +233,12 @@ export function createWardrobeRepository(db: Database) {
           userId,
         );
         await db.runAsync(
-          `INSERT INTO processing_jobs (id, clothing_item_id, status, processing_stage) VALUES (?, ?, 'completed', 'ingest')`,
-          jobId,
+          `INSERT INTO processing_jobs (id, clothing_item_id, status, processing_stage, error_message) VALUES (?, ?, ?, ?, ?)`,
+          j.id,
           id,
+          j.status,
+          j.stage,
+          j.error,
         );
       });
       const next = new Set([images.originalPath, images.thumbnailPath, images.transparentPath, images.previewPath]);
@@ -252,6 +271,20 @@ export function createWardrobeRepository(db: Database) {
         );
       });
       return items.flatMap(imagePathsOf);
+    },
+
+    /** The latest processing record of an item (to show whether its photo was processed). */
+    async latestJob(
+      userId: string,
+      id: string,
+    ): Promise<{ stage: string; status: string; error: string | null } | null> {
+      return db.getFirstAsync<{ stage: string; status: string; error: string | null }>(
+        `SELECT j.processing_stage AS stage, j.status AS status, j.error_message AS error
+           FROM processing_jobs j JOIN clothing_items c ON c.id = j.clothing_item_id
+          WHERE c.user_id = ? AND c.id = ? ORDER BY j.created_at DESC, j.rowid DESC LIMIT 1`,
+        userId,
+        id,
+      );
     },
 
     /** All image paths owned by a user (used when deleting their on-device data). */

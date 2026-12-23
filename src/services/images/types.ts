@@ -7,6 +7,18 @@ export type PickedPhoto = {
   fileName?: string | null;
 };
 
+/** A photo re-encoded as JPEG (orientation applied), ready to upload or store. `uri` is a cache file. */
+export type PreparedPhoto = { uri: string; width: number; height: number; base64: string };
+
+/** Processed images from the server, base64-encoded. */
+export type ProcessedImages = {
+  masterPng: string;
+  previewJpeg: string;
+  thumbnailJpeg: string;
+  width: number;
+  height: number;
+};
+
 export const MAX_IMAGE_DIMENSION = 2048;
 export const THUMBNAIL_DIMENSION = 512;
 

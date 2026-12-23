@@ -2,10 +2,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Crypto from 'expo-crypto';
 
 import { getDatabase } from '@/database/database';
-import { createWardrobeRepository, imagePathsOf } from '@/database/repositories/wardrobeRepository';
+import {
+  createWardrobeRepository,
+  imagePathsOf,
+  type ItemImages,
+  type JobInput,
+} from '@/database/repositories/wardrobeRepository';
+import { groupOf } from '@/features/wardrobe/catalog';
 import type { ClothingItem, ValidDraft } from '@/features/wardrobe/model';
-import { deleteImageFiles, ingestPhoto } from '@/services/images/imageStore';
+import { analysePhoto, analysePrepared, type Candidate, type PhotoAnalysis } from '@/features/wardrobe/photoAnalysis';
+import { deleteImageFiles, loadStoredPhoto, storeItemImages } from '@/services/images/imageStore';
 import type { PickedPhoto } from '@/services/images/types';
+import { useProcessingConfig } from '@/services/processing/settingsStore';
+import { ProcessingError } from '@/services/processing/types';
 import { useSessionStore } from '@/store/sessionStore';
 
 const wardrobeKey = (userId: string | null) => ['wardrobe', userId] as const;
@@ -44,30 +53,134 @@ function useInvalidate() {
   return () => client.invalidateQueries({ queryKey: wardrobeKey(userId) });
 }
 
-/** Stores the photo, then saves the item. If saving fails, the stored files are removed again. */
+/** The processing record to store for a saved candidate. */
+function jobFor(analysis: PhotoAnalysis, candidate: Candidate): JobInput {
+  if (candidate.processed) return { id: Crypto.randomUUID(), stage: 'processed', status: 'completed' };
+  if (analysis.error) {
+    return { id: Crypto.randomUUID(), stage: 'background-removal', status: 'failed', error: analysis.error.code };
+  }
+  return { id: Crypto.randomUUID(), stage: 'ingest', status: 'completed' };
+}
+
+/** Saves one reviewed candidate as a new item. If the database write fails, its files are removed again. */
 export function useAddClothing() {
   const userId = useUserId();
   const invalidate = useInvalidate();
   return useMutation({
-    mutationFn: async ({ photo, draft }: { photo: PickedPhoto; draft: ValidDraft }): Promise<ClothingItem> => {
+    mutationFn: async ({
+      analysis,
+      candidate,
+      draft,
+    }: {
+      analysis: PhotoAnalysis;
+      candidate: Candidate;
+      draft: ValidDraft;
+    }): Promise<ClothingItem> => {
       const owner = requireUser(userId);
       const id = Crypto.randomUUID();
-      const images = await ingestPhoto(photo, id);
+      const images = await storeItemImages(id, analysis.photo, candidate.processed);
       try {
-        return await (await repository()).createItem(owner, id, draft, images, Crypto.randomUUID());
+        const confidence = candidate.classification.category ? candidate.classification.categoryConfidence : null;
+        return await (await repository()).createItem(owner, id, draft, images, jobFor(analysis, candidate), confidence);
       } catch (error) {
-        deleteImageFiles(
-          imagePathsOf({
-            originalImagePath: images.originalPath,
-            thumbnailPath: images.thumbnailPath,
-            transparentImagePath: null,
-            previewImagePath: null,
-          }),
-        );
+        deleteImageFiles(pathsOf(images));
         throw error;
       }
     },
     onSuccess: invalidate,
+  });
+}
+
+const pathsOf = (images: ItemImages) =>
+  imagePathsOf({
+    originalImagePath: images.originalPath,
+    thumbnailPath: images.thumbnailPath,
+    transparentImagePath: images.transparentPath ?? null,
+    previewImagePath: images.previewPath ?? null,
+  });
+
+/** Picks the garment that best matches an existing item when a photo is replaced or reprocessed. */
+export function bestCandidateFor(item: Pick<ClothingItem, 'category'>, candidates: Candidate[]): Candidate {
+  const group = groupOf(item.category);
+  const wanted: Record<string, Candidate['kind'][]> = {
+    tops: ['top', 'item'],
+    outerwear: ['top', 'item'],
+    bottoms: ['bottom', 'item'],
+    dresses: ['dress', 'top', 'item'],
+    shoes: ['shoes', 'item'],
+    accessories: ['hat', 'bag', 'scarf', 'item'],
+  };
+  for (const kind of (group && wanted[group]) || []) {
+    const match = candidates.find((c) => c.kind === kind);
+    if (match) return match;
+  }
+  return candidates[0];
+}
+
+async function applyNewImages(owner: string, item: ClothingItem, analysis: PhotoAnalysis) {
+  const candidate = bestCandidateFor(item, analysis.candidates);
+  const images = await storeItemImages(item.id, analysis.photo, candidate.processed);
+  try {
+    const oldPaths = await (await repository()).replaceImages(owner, item.id, images, jobFor(analysis, candidate));
+    deleteImageFiles(oldPaths);
+  } catch (error) {
+    deleteImageFiles(pathsOf(images));
+    throw error;
+  }
+  return { processed: !!candidate.processed, error: analysis.error };
+}
+
+/** Replaces an item's photo with a new one, processing it on the paired PC when available. */
+export function useReplaceClothingImage() {
+  const userId = useUserId();
+  const config = useProcessingConfig();
+  const invalidate = useInvalidate();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async ({ id, photo }: { id: string; photo: PickedPhoto }) => {
+      const owner = requireUser(userId);
+      const item = await (await repository()).getItem(owner, id);
+      if (!item) throw new Error('Item not found');
+      return applyNewImages(owner, item, await analysePhoto(photo, config, 'single'));
+    },
+    onSuccess: () => {
+      void invalidate();
+      void client.invalidateQueries({ queryKey: ['processing-job'] });
+    },
+  });
+}
+
+/** Runs the item's original photo through the paired PC again (e.g. after it was saved without processing). */
+export function useReprocessClothing() {
+  const userId = useUserId();
+  const config = useProcessingConfig();
+  const invalidate = useInvalidate();
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: async (id: string) => {
+      const owner = requireUser(userId);
+      if (!config) throw new ProcessingError('not_configured', 'Pair the StyleMe server on your PC first.');
+      const item = await (await repository()).getItem(owner, id);
+      if (!item) throw new Error('Item not found');
+      const photo = await loadStoredPhoto(item.originalImagePath, item.imageWidth, item.imageHeight);
+      const analysis = await analysePrepared(photo, config, 'single');
+      if (analysis.error) throw analysis.error;
+      return applyNewImages(owner, item, analysis);
+    },
+    onSuccess: () => {
+      void invalidate();
+      void client.invalidateQueries({ queryKey: ['processing-job'] });
+    },
+  });
+}
+
+/** Whether an item's current photo was processed, and why not if it failed. */
+export function useProcessingJob(id: string | undefined) {
+  const userId = useUserId();
+  return useQuery({
+    queryKey: ['processing-job', userId, id],
+    enabled: !!userId && !!id,
+    queryFn: async () => (userId && id ? (await repository()).latestJob(userId, id) : null),
   });
 }
 
@@ -77,25 +190,6 @@ export function useUpdateClothing() {
   return useMutation({
     mutationFn: async ({ id, draft }: { id: string; draft: ValidDraft }) =>
       (await repository()).updateItem(requireUser(userId), id, draft),
-    onSuccess: invalidate,
-  });
-}
-
-export function useReplaceClothingImage() {
-  const userId = useUserId();
-  const invalidate = useInvalidate();
-  return useMutation({
-    mutationFn: async ({ id, photo }: { id: string; photo: PickedPhoto }) => {
-      const owner = requireUser(userId);
-      const images = await ingestPhoto(photo, id);
-      try {
-        const oldPaths = await (await repository()).replaceImages(owner, id, images, Crypto.randomUUID());
-        deleteImageFiles(oldPaths);
-      } catch (error) {
-        deleteImageFiles([images.originalPath, images.thumbnailPath].filter((p): p is string => !!p));
-        throw error;
-      }
-    },
     onSuccess: invalidate,
   });
 }

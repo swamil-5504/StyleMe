@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.5.0] - 2026-12-23
+
+### Added
+- `server/`: local Python processing server (background removal, garment extraction from outfit photos, flat-lay
+  splitting, straightening, edge refinement, enhancement, catalogue previews, FashionCLIP tags), token-protected
+  HTTP API, `npm run server` launcher, unit tests.
+- App: photo-processing pairing screen (QR scan or manual), processing client, photo analysis with on-device fallback,
+  piece picker, cut-out/original toggle, reprocess action, auto-filled forms with "Please check" hints.
+- `src/ml`: CIELAB/CIEDE2000 colour extraction and the rule-based `ClothingClassifier`.
+- Repository: processing job status per image change, classification confidence.
+
+### Changed
+- Closet thumbnails and item detail use the processed preview when available; the original photo is always kept.
+
+
 ## [0.3.0] - 2026-12-23
 
 ### Added

@@ -147,7 +147,8 @@ def decontaminate(rgb: np.ndarray, alpha: np.ndarray) -> np.ndarray:
     solid = (alpha > 0.95).astype(np.float32)
     if solid.sum() == 0:
         return rgb
-    k = max(3, (max(rgb.shape[:2]) // 256) * 2 + 1)
+    k = max(7, (max(rgb.shape[:2]) // 128) * 2 + 1)
+    solid = cv2.erode(solid, np.ones((3, 3), np.uint8))  # sample colour from inside the garment, not its rim
     weight = cv2.blur(solid, (k, k))
     out = rgb.astype(np.float32)
     est = np.stack([cv2.blur(out[..., c] * solid, (k, k)) for c in range(3)], -1) / np.maximum(weight, 1e-4)[..., None]

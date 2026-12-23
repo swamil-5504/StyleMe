@@ -1,10 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import Constants from 'expo-constants';
 import { useState } from 'react';
+import { router } from 'expo-router';
 import { ScrollView, StyleSheet } from 'react-native';
 
 import { FormMessage } from '@/components/FormMessage';
 import { ListRow, ListSection } from '@/components/ListRow';
+import { useProcessingSettings } from '@/services/processing/settingsStore';
 import { isSupabaseConfigured } from '@/features/auth/config';
 import { deleteLocalDataAndSignOut, signOut } from '@/features/auth/session';
 import { useSessionStore } from '@/store/sessionStore';
@@ -12,6 +14,7 @@ import { colors, spacing } from '@/theme/tokens';
 import { confirmDestructive as confirm } from '@/utils/dialogs';
 
 export default function Settings() {
+  const processingUrl = useProcessingSettings((st) => st.url);
   const { mode, email } = useSessionStore();
   const queryClient = useQueryClient();
   const [error, setError] = useState<string | null>(null);
@@ -33,6 +36,15 @@ export default function Settings() {
       <ListSection title="Account">
         <ListRow label="Signed in as" value={isGuest ? 'Guest' : (email ?? 'Account')} />
         <ListRow label="Cloud accounts" value={isSupabaseConfigured ? 'Available' : 'Not configured'} last />
+      </ListSection>
+
+      <ListSection title="Photo processing">
+        <ListRow
+          label="Processing server"
+          value={processingUrl ? 'Paired' : 'Not set up'}
+          onPress={() => router.push('/processing')}
+          last
+        />
       </ListSection>
 
       <ListSection title="Data">

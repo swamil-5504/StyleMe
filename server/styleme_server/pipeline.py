@@ -165,6 +165,8 @@ class Pipeline:
                 if (matte[hit] > 0.5).mean() >= 0.7:
                     prob = prob * np.clip(matte * 1.25, 0, 1)
                 alpha = imaging.refine_alpha(rgb, prob, min_share=0.12 if group == "shoes" else 0.2, edge_scale=1.5)
+                # Worn garments border skin and background; tighten the soft edge so no halo of either remains.
+                alpha = np.clip((alpha - 0.25) / 0.7, 0, 1).astype(np.float32)
                 if (alpha > 0.5).mean() < MIN_AREA[group] * 0.5:
                     continue
                 # Worn garments are not straightened: the wearer, not the garment, sets the angle.

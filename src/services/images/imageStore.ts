@@ -1,7 +1,9 @@
 import { Directory, File, Paths } from 'expo-file-system';
 import { ImageManipulator, SaveFormat } from 'expo-image-manipulator';
+import * as jpeg from 'jpeg-js';
 
 import type { ItemImages } from '@/database/repositories/wardrobeRepository';
+import type { PixelSample } from '@/ml/color/extractColors';
 import {
   ImageIngestError,
   MAX_IMAGE_DIMENSION,
@@ -9,7 +11,10 @@ import {
   fitWithin,
   validatePickedPhoto,
   type PickedPhoto,
+  type PreparedPhoto,
+  type ProcessedImages,
 } from '@/services/images/types';
+import { base64ToBytes } from '@/utils/base64';
 
 /**
  * On-device image storage. Files live in the app's document directory under wardrobe/<itemId>/ and the database
@@ -39,43 +44,109 @@ async function render(uri: string, max: number, knownWidth?: number | null, know
 }
 
 /**
- * Validates the photo, re-encodes it as a JPEG (this applies EXIF orientation and converts HEIC), caps it at
- * 2048px, writes a 512px thumbnail and stores both under the item's folder.
+ * Validates the photo and re-encodes it as a JPEG capped at 2048 px. Re-encoding applies EXIF orientation and
+ * converts HEIC. The result stays in the cache folder until an item is saved; base64 is kept for the upload.
  */
-export async function ingestPhoto(photo: PickedPhoto, itemId: string): Promise<ItemImages> {
+export async function preparePhoto(photo: PickedPhoto): Promise<PreparedPhoto> {
   const invalid = validatePickedPhoto(photo);
   if (invalid) throw new ImageIngestError(invalid);
   try {
-    const original = await (
+    const saved = await (
       await render(photo.uri, MAX_IMAGE_DIMENSION, photo.width, photo.height)
-    ).saveAsync({
-      format: SaveFormat.JPEG,
-      compress: 0.9,
-    });
+    ).saveAsync({ format: SaveFormat.JPEG, compress: 0.9, base64: true });
+    if (!saved.base64) throw new Error('No image data');
+    return { uri: saved.uri, width: saved.width, height: saved.height, base64: saved.base64 };
+  } catch (error) {
+    throw new ImageIngestError('This photo could not be read. Try another one.', error);
+  }
+}
+
+/** A small decoded copy of a photo for on-device colour analysis (no background removal). */
+export async function photoColorSample(uri: string): Promise<PixelSample> {
+  const small = await (await render(uri, 64)).saveAsync({ format: SaveFormat.JPEG, compress: 0.9, base64: true });
+  const decoded = jpeg.decode(base64ToBytes(small.base64 ?? ''), { useTArray: true, formatAsRGBA: true });
+  return { width: decoded.width, height: decoded.height, data: decoded.data, hasAlpha: false };
+}
+
+/**
+ * Writes an item's files: the original photo (always kept, for reprocessing) plus either the processed
+ * transparent master, grey preview and thumbnail from the server, or a locally made thumbnail.
+ */
+export async function storeItemImages(
+  itemId: string,
+  photo: PreparedPhoto,
+  processed: ProcessedImages | null,
+): Promise<ItemImages> {
+  const dir = new Directory(Paths.document, ROOT, itemId);
+  dir.create({ intermediates: true, idempotent: true });
+  const stamp = Date.now().toString(36); // new names on replace, so cached images never go stale
+  const rel = (name: string) => `${ROOT}/${itemId}/${name}`;
+  const written: File[] = [];
+  try {
+    const originalName = `original-${stamp}.jpg`;
+    const original = new File(dir, originalName);
+    await new File(photo.uri).copy(original);
+    written.push(original);
+
+    if (processed) {
+      const files = {
+        master: `master-${stamp}.png`,
+        preview: `preview-${stamp}.jpg`,
+        thumb: `thumb-${stamp}.jpg`,
+      };
+      for (const [key, b64] of [
+        ['master', processed.masterPng],
+        ['preview', processed.previewJpeg],
+        ['thumb', processed.thumbnailJpeg],
+      ] as const) {
+        const file = new File(dir, files[key]);
+        await file.write(b64, { encoding: 'base64' });
+        written.push(file);
+      }
+      return {
+        originalPath: rel(originalName),
+        transparentPath: rel(files.master),
+        previewPath: rel(files.preview),
+        thumbnailPath: rel(files.thumb),
+        width: processed.width,
+        height: processed.height,
+      };
+    }
+
     const thumb = await (
-      await render(original.uri, THUMBNAIL_DIMENSION, original.width, original.height)
+      await render(photo.uri, THUMBNAIL_DIMENSION, photo.width, photo.height)
     ).saveAsync({
       format: SaveFormat.JPEG,
       compress: 0.8,
     });
-
-    const dir = new Directory(Paths.document, ROOT, itemId);
-    dir.create({ intermediates: true, idempotent: true });
-    const stamp = Date.now().toString(36); // new names on replace, so cached images never go stale
-    const originalName = `original-${stamp}.jpg`;
     const thumbName = `thumb-${stamp}.jpg`;
-    await new File(original.uri).move(new File(dir, originalName));
-    await new File(thumb.uri).move(new File(dir, thumbName));
-
-    return {
-      originalPath: `${ROOT}/${itemId}/${originalName}`,
-      thumbnailPath: `${ROOT}/${itemId}/${thumbName}`,
-      width: original.width,
-      height: original.height,
-    };
+    const thumbFile = new File(dir, thumbName);
+    await new File(thumb.uri).move(thumbFile);
+    written.push(thumbFile);
+    return { originalPath: rel(originalName), thumbnailPath: rel(thumbName), width: photo.width, height: photo.height };
   } catch (error) {
-    throw new ImageIngestError('This photo could not be processed. Try another one.', error);
+    for (const f of written) {
+      try {
+        if (f.exists) f.delete();
+      } catch {
+        // best effort cleanup
+      }
+    }
+    throw new ImageIngestError('The photo could not be saved on this device.', error);
   }
+}
+
+/** Reloads a stored original as a PreparedPhoto, so it can be processed again. */
+export async function loadStoredPhoto(
+  path: string,
+  width: number | null,
+  height: number | null,
+): Promise<PreparedPhoto> {
+  const uri = resolveImageUri(path);
+  if (!uri) throw new ImageIngestError('The original photo is missing.');
+  const file = new File(uri);
+  if (!file.exists) throw new ImageIngestError('The original photo is missing.');
+  return { uri, width: width ?? 0, height: height ?? 0, base64: await file.base64() };
 }
 
 /** Deletes image files (relative paths) and removes item folders left empty. Never throws. */

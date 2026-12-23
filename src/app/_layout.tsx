@@ -47,9 +47,10 @@ export default function RootLayout() {
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
             <Stack.Screen name="preferences" options={stackedHeader} />
             <Stack.Screen name="settings" options={{ ...stackedHeader, title: 'Settings' }} />
+            <Stack.Screen name="processing" options={{ ...stackedHeader, title: 'Photo processing' }} />
             <Stack.Screen
               name="clothing/add"
-              options={{ presentation: 'formSheet', sheetAllowedDetents: [0.45, 0.6], sheetGrabberVisible: true }}
+              options={{ presentation: 'formSheet', sheetAllowedDetents: [0.7, 0.9], sheetGrabberVisible: true }}
             />
             <Stack.Screen name="clothing/camera" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
             <Stack.Screen

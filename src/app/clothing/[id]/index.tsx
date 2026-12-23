@@ -9,6 +9,7 @@ import { EmptyState } from '@/components/EmptyState';
 import { FormMessage } from '@/components/FormMessage';
 import { IconButton } from '@/components/IconButton';
 import { ListRow, ListSection } from '@/components/ListRow';
+import { TextLink } from '@/components/TextLink';
 import { labelFor } from '@/features/profile/preferences';
 import {
   CATEGORY_GROUPS,
@@ -29,10 +30,14 @@ import { useAddQueue } from '@/features/wardrobe/stores';
 import {
   useClothingItem,
   useDeleteClothing,
+  useProcessingJob,
   useReplaceClothingImage,
+  useReprocessClothing,
   useSetFavorite,
 } from '@/features/wardrobe/useWardrobe';
 import { ImageIngestError } from '@/services/images/types';
+import { useProcessingSettings } from '@/services/processing/settingsStore';
+import { ProcessingError } from '@/services/processing/types';
 import { colors, radius, spacing } from '@/theme/tokens';
 import { chooseOption, confirmDestructive } from '@/utils/dialogs';
 
@@ -45,6 +50,10 @@ export default function ClothingDetail() {
   const favorite = useSetFavorite();
   const remove = useDeleteClothing();
   const replace = useReplaceClothingImage();
+  const reprocess = useReprocessClothing();
+  const job = useProcessingJob(id);
+  const paired = useProcessingSettings((st) => !!st.url);
+  const [showOriginal, setShowOriginal] = useState(false);
   const setReplaceTarget = useAddQueue((s) => s.setReplaceTarget);
   const { height: screenHeight } = useWindowDimensions();
   const [error, setError] = useState<string | null>(null);
@@ -65,7 +74,12 @@ export default function ClothingDetail() {
   }
 
   const category = categoryFor(item.category);
-  const ratio = item.imageWidth && item.imageHeight ? item.imageWidth / item.imageHeight : 0.8;
+  const ratio =
+    item.previewImagePath && !showOriginal
+      ? 0.8
+      : item.imageWidth && item.imageHeight
+        ? item.imageWidth / item.imageHeight
+        : 0.8;
   const color = colorFor(item.primaryColor);
 
   async function replaceFromLibrary() {
@@ -112,11 +126,46 @@ export default function ClothingDetail() {
       />
       <ScrollView contentContainerStyle={styles.content} contentInsetAdjustmentBehavior="automatic">
         <ClothingImage
-          path={item.originalImagePath}
+          path={showOriginal || !item.previewImagePath ? item.originalImagePath : item.previewImagePath}
           fit="contain"
-          accessibilityLabel={item.name}
+          accessibilityLabel={showOriginal ? `${item.name}, original photo` : item.name}
           style={[styles.hero, { aspectRatio: Math.min(Math.max(ratio, 0.6), 1.4), maxHeight: screenHeight * 0.55 }]}
         />
+        {item.previewImagePath ? (
+          <TextLink
+            label={showOriginal ? 'Show cut-out' : 'Show original photo'}
+            onPress={() => setShowOriginal((v) => !v)}
+          />
+        ) : (
+          <View style={styles.notice}>
+            <AppText variant="caption" color="textMuted">
+              {job.data?.status === 'failed'
+                ? 'Shown as photographed: the background could not be removed when it was added.'
+                : 'Shown as photographed.'}
+              {paired ? '' : ' Pair the StyleMe server on your PC in Settings to remove the background.'}
+            </AppText>
+            {paired ? (
+              <Button
+                label="Remove background"
+                variant="secondary"
+                loading={reprocess.isPending}
+                onPress={() => {
+                  setError(null);
+                  reprocess.mutate(item.id, {
+                    onError: (e) =>
+                      setError(
+                        e instanceof ProcessingError || e instanceof ImageIngestError
+                          ? e.message
+                          : 'Processing failed.',
+                      ),
+                  });
+                }}
+              />
+            ) : (
+              <TextLink label="Set up photo processing" onPress={() => router.push('/processing')} />
+            )}
+          </View>
+        )}
 
         <View style={styles.heading}>
           <AppText variant="overline" color="textMuted">
@@ -137,6 +186,13 @@ export default function ClothingDetail() {
 
         <FormMessage tone="error" message={error} />
         {replace.isPending ? <FormMessage tone="info" message="Saving the new photo…" /> : null}
+
+        {item.classificationConfidence !== null && item.classificationConfidence < 0.6 ? (
+          <FormMessage
+            tone="info"
+            message="The category was detected with low confidence. Check it under Edit details."
+          />
+        ) : null}
 
         <ListSection title="Details">
           <ListRow label="Pattern" value={item.pattern ? labelFor(PATTERNS, item.pattern) : '—'} />
@@ -186,4 +242,5 @@ const styles = StyleSheet.create({
   heading: { gap: spacing.xs },
   colorRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, marginTop: spacing.xs },
   actions: { gap: spacing.sm },
+  notice: { gap: spacing.sm, padding: spacing.md, borderRadius: radius.md, backgroundColor: colors.surface },
 });

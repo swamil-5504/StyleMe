@@ -5,10 +5,29 @@
 | 0.1.0 | Foundation | Completed (Expo Go) | `npm start`, then scan with Expo Go; no signed iOS binary (no paid Apple account) |
 | 0.2.0 | Authentication | Completed (Expo Go) | `npx expo start --tunnel`, scan with Expo Go; no signed iOS binary (no paid Apple account) |
 | 0.3.0 | Digital Closet | Completed (Expo Go) | `npx expo start --tunnel`, scan with Expo Go; no signed iOS binary (no paid Apple account) |
-| 0.4.0 | Image Processing | Pending | — |
-| 0.5.0 | Clothing Intelligence | Pending | — |
+| 0.4.0 | Image Processing | Completed in 0.5.0 (Expo Go + PC server) | released together with 0.5 |
+| 0.5.0 | Clothing Intelligence | Completed (Expo Go + PC server) | `npx expo start --tunnel` + `npm run server`; no signed iOS binary (no paid Apple account) |
 | 0.6.0 | AI Stylist | Pending | — |
 | 0.7.0 | Complete MVP | Pending | — |
+
+## 0.5.0 — Image processing & clothing intelligence (phases 0.4 + 0.5, 2026-12-23)
+
+- Build number: none (Expo Go; EAS iOS device builds need an Apple Developer Program membership).
+- Features: local processing server (`npm run server`) with IS-Net/BiRefNet background removal, SegFormer
+  extraction of each garment from photos of a person, flat-lay splitting, hanger/speck trimming, symmetry-based
+  straightening, edge refinement and decontamination, colour-safe enhancement, #E9E9E9 previews and transparent
+  masters; QR/manual pairing stored in the Keychain; "One garment / Outfit or several" upload choice; piece picker;
+  cut-out/original toggle; reprocess ("Remove background") for items saved without processing; CIELAB colour
+  extraction on the phone; FashionCLIP tags mapped to category, pattern, material, sleeves, fit, style, formality and
+  seasons with "Please check" flags; confidence stored per item.
+- Tests: typecheck, lint, 83 Jest tests (colour science incl. CIEDE2000 reference data, classifier, pairing,
+  repository) and 15 Python unit tests for the image operations, all passing; server checked live (auth 401 without
+  code, health, outfit photo → jacket + jeans in 2.6 s); full flow driven in a 390x844 browser preview against the
+  real server: pair → outfit photo → 3 pieces found → 2 saved with cut-outs → closet → detail → original toggle.
+- Not verified yet: on a physical iPhone (camera, Expo Go reaching the PC over Wi-Fi, QR pairing scan).
+- Known issues: see docs/ml-pipeline.md (layered tops merge, occluded parts not recreated, close-up photos, denim
+  sometimes "navy").
+- Download URL: none. Install path: Expo Go (docs/ios-setup.md) + processing server on the PC.
 
 ## 0.3.0 — Digital closet (2026-12-23)
 

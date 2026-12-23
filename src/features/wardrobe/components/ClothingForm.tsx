@@ -32,19 +32,38 @@ type Props = {
   draft: ClothingDraft;
   onChange: (next: ClothingDraft) => void;
   errors?: DraftErrors;
+  /** Fields filled in automatically with low confidence, shown with a "Please check" hint. */
+  check?: readonly string[];
 };
 
 type ListField = 'secondaryColors' | 'seasons' | 'styleTags';
 type SingleField = 'pattern' | 'material' | 'fit' | 'sleeveLength';
 
-function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
+function Section({
+  title,
+  hint,
+  flag,
+  children,
+}: {
+  title: string;
+  hint?: string;
+  flag?: boolean;
+  children: ReactNode;
+}) {
   return (
     <View style={styles.section}>
       <View style={styles.sectionHead}>
         <AppText variant="overline" color="textMuted">
           {title}
         </AppText>
-        {hint ? (
+        {flag ? (
+          <AppText
+            variant="caption"
+            color="accent"
+            accessibilityLabel={`${title} was detected with low confidence, please check`}>
+            Please check
+          </AppText>
+        ) : hint ? (
           <AppText variant="caption" color="textSubtle">
             {hint}
           </AppText>
@@ -56,7 +75,8 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
 }
 
 /** Editor for every user-editable clothing attribute. Only the category is required. */
-export function ClothingForm({ draft, onChange, errors }: Props) {
+export function ClothingForm({ draft, onChange, errors, check = [] }: Props) {
+  const flagged = (field: string) => check.includes(field);
   const [tagText, setTagText] = useState(draft.tags.join(', '));
   const set = (patch: Partial<ClothingDraft>) => onChange({ ...draft, ...patch });
   const toggleList = (field: ListField, id: string) =>
@@ -77,7 +97,7 @@ export function ClothingForm({ draft, onChange, errors }: Props) {
 
   return (
     <View style={styles.root}>
-      <Section title="Category" hint="Required">
+      <Section title="Category" hint="Required" flag={flagged('category')}>
         {CATEGORY_GROUPS.map((g) => (
           <View key={g.id} style={styles.categoryGroup}>
             <AppText variant="caption" color="textMuted">
@@ -111,7 +131,7 @@ export function ClothingForm({ draft, onChange, errors }: Props) {
         hint="Leave blank to use the suggestion."
       />
 
-      <Section title="Main colour">
+      <Section title="Main colour" flag={flagged('primaryColor')}>
         <ChipGroup>
           {WARDROBE_COLORS.map((c) => (
             <Chip
@@ -144,11 +164,19 @@ export function ClothingForm({ draft, onChange, errors }: Props) {
         </ChipGroup>
       </Section>
 
-      <Section title="Pattern">{single('pattern', PATTERNS)}</Section>
-      <Section title="Material">{single('material', MATERIALS)}</Section>
-      <Section title="Fit">{single('fit', ITEM_FITS)}</Section>
+      <Section title="Pattern" flag={flagged('pattern')}>
+        {single('pattern', PATTERNS)}
+      </Section>
+      <Section title="Material" flag={flagged('material')}>
+        {single('material', MATERIALS)}
+      </Section>
+      <Section title="Fit" flag={flagged('fit')}>
+        {single('fit', ITEM_FITS)}
+      </Section>
       {group && SLEEVED_GROUPS.includes(group) ? (
-        <Section title="Sleeve length">{single('sleeveLength', SLEEVE_LENGTHS)}</Section>
+        <Section title="Sleeve length" flag={flagged('sleeveLength')}>
+          {single('sleeveLength', SLEEVE_LENGTHS)}
+        </Section>
       ) : null}
 
       <Section title="Formality">
