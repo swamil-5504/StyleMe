@@ -181,7 +181,7 @@ def make_handler(state: State):
             except shopping.ShopError as e:
                 status = HTTPStatus.SERVICE_UNAVAILABLE if e.code == "not_configured" else HTTPStatus.BAD_GATEWAY
                 return self._json(status, {"error": e.code, "message": str(e)})
-            self._json(HTTPStatus.OK, {"products": products})
+            return self._json(HTTPStatus.OK, {"products": products})
 
         def do_POST(self):  # noqa: N802
             if self.path == "/v1/shop/search":
