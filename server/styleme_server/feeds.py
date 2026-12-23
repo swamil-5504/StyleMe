@@ -27,8 +27,23 @@ import urllib.request
 import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from .shopping import Product, ShopError, _price_value
+if TYPE_CHECKING:
+    from .shopping import Product
+
+
+class ShopError(Exception):
+    """Feed/shopping related error."""
+
+
+def _price_value(text: str | None) -> float | None:
+    if text is None:
+        return None
+    m = re.search(r"\d+(?:[.,]\d{1,2})?", str(text).replace(" ", ""))
+    if not m:
+        return None
+    return float(m.group(0).replace(",", "."))
 
 CACHE_DIR = Path(__file__).resolve().parent.parent / "feeds"
 
