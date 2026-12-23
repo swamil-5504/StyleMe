@@ -104,6 +104,11 @@ export type ShopProduct = {
   condition: string | null;
   source: string;
   fetched_at: string;
+  /** The shop's own category names, brand, colour and stock text (optional; providers differ). */
+  categories?: string[];
+  brand?: string | null;
+  color?: string | null;
+  availability?: string | null;
 };
 
 export type ShopStatus = { providers: { id: string; name: string; configured: boolean }[] };
@@ -122,7 +127,7 @@ export function shopSearch(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ provider: 'ebay', limit: 30, ...search }),
+      body: JSON.stringify({ provider: 'all', limit: 30, ...search }),
     },
     30000,
   );

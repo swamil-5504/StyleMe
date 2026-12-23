@@ -137,6 +137,36 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_outfit_feedback_user ON outfit_feedback (user_id, created_at);
     `,
   },
+  {
+    version: 4,
+    name: 'outfit_extras',
+    sql: `
+      -- Pieces of a saved outfit that the user does not own: a shop product (snapshot of the real listing at the time
+      -- it was saved: price, shipping, image, link) or an idea (a piece to look for). They are NOT closet items and
+      -- are never turned into one without the user adding them.
+      CREATE TABLE outfit_extras (
+        id TEXT PRIMARY KEY NOT NULL,
+        outfit_id TEXT NOT NULL REFERENCES outfits (id) ON DELETE CASCADE,
+        piece_id TEXT NOT NULL,
+        role TEXT NOT NULL CHECK (role IN ('top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory')),
+        kind TEXT NOT NULL CHECK (kind IN ('product', 'idea')),
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        color TEXT,
+        price REAL CHECK (price IS NULL OR price >= 0),
+        shipping REAL CHECK (shipping IS NULL OR shipping >= 0),
+        currency TEXT,
+        image_url TEXT,
+        product_url TEXT,
+        store TEXT,
+        fetched_at TEXT,
+        max_price REAL,
+        UNIQUE (outfit_id, piece_id),
+        CHECK (kind = 'idea' OR (price IS NOT NULL AND product_url IS NOT NULL))
+      );
+      CREATE INDEX idx_outfit_extras_outfit ON outfit_extras (outfit_id);
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations[migrations.length - 1].version;

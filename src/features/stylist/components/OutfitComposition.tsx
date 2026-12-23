@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 
 import { ClothingImage } from '@/features/wardrobe/components/ClothingImage';
@@ -40,9 +41,15 @@ export function imagePathOf(
   return item.transparentImagePath ?? item.thumbnailPath ?? item.previewImagePath ?? item.originalImagePath ?? null;
 }
 
-type Props = { pieces: readonly OutfitPiece[]; style?: StyleProp<ViewStyle>; aspectRatio?: number };
+type Props = {
+  pieces: readonly OutfitPiece[];
+  style?: StyleProp<ViewStyle>;
+  aspectRatio?: number;
+  /** Draws a piece differently (e.g. a shop product or an idea); return undefined for the default cut-out. */
+  renderPiece?: (piece: OutfitPiece, slot: StyleProp<ViewStyle>) => ReactNode | undefined;
+};
 
-export function OutfitComposition({ pieces, style, aspectRatio = 1 }: Props) {
+export function OutfitComposition({ pieces, style, aspectRatio = 1, renderPiece }: Props) {
   const layout = LAYOUT[pieces.some((p) => p.role === 'dress') ? 'dress' : 'separates'];
   return (
     <View
@@ -52,15 +59,23 @@ export function OutfitComposition({ pieces, style, aspectRatio = 1 }: Props) {
       {pieces.map((p) => {
         const slot = layout[p.role];
         if (!slot) return null;
+        const place: StyleProp<ViewStyle> = [
+          styles.piece,
+          { left: slot.left, top: slot.top, width: slot.width, height: slot.height, zIndex: slot.z },
+        ];
+        const custom = renderPiece?.(p, place);
+        if (custom !== undefined)
+          return (
+            <View key={p.item.id} style={place}>
+              {custom}
+            </View>
+          );
         return (
           <ClothingImage
             key={p.item.id}
             path={imagePathOf(p.item as Partial<ClothingItem>)}
             fit="contain"
-            style={[
-              styles.piece,
-              { left: slot.left, top: slot.top, width: slot.width, height: slot.height, zIndex: slot.z },
-            ]}
+            style={place}
           />
         );
       })}

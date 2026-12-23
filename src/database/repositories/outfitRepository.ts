@@ -17,6 +17,43 @@ export type SavedOutfit = {
   isFavorite: boolean;
   createdAt: string;
   items: { clothingItemId: string; role: OutfitRole }[];
+  /** Pieces the user does not own (shop products as saved, or ideas). */
+  extras: SavedExtra[];
+};
+
+export type SavedExtra = {
+  pieceId: string;
+  role: OutfitRole;
+  kind: 'product' | 'idea';
+  title: string;
+  category: string;
+  color: string | null;
+  price: number | null;
+  shipping: number | null;
+  currency: string | null;
+  imageUrl: string | null;
+  productUrl: string | null;
+  store: string | null;
+  fetchedAt: string | null;
+  maxPrice: number | null;
+};
+
+type ExtraRow = {
+  outfit_id: string;
+  piece_id: string;
+  role: OutfitRole;
+  kind: 'product' | 'idea';
+  title: string;
+  category: string;
+  color: string | null;
+  price: number | null;
+  shipping: number | null;
+  currency: string | null;
+  image_url: string | null;
+  product_url: string | null;
+  store: string | null;
+  fetched_at: string | null;
+  max_price: number | null;
 };
 
 type OutfitRow = {
@@ -45,8 +82,10 @@ export type SaveOutfitInput = {
   recommendation: Recommendation;
   occasion: string | null;
   season: string | null;
-  /** Ids for the outfit_items rows, one per piece. */
+  /** Ids for the outfit_items / outfit_extras rows, one per piece. */
   pieceIds: string[];
+  /** Pieces that are not closet items, keyed by their piece (item) id in the recommendation. */
+  extras?: Omit<SavedExtra, 'role'>[];
 };
 
 export function createOutfitRepository(db: Database) {
@@ -55,6 +94,10 @@ export function createOutfitRepository(db: Database) {
     const items = await db.getAllAsync<{ outfit_id: string; clothing_item_id: string; role: OutfitRole }>(
       `SELECT outfit_id, clothing_item_id, role FROM outfit_items
        WHERE outfit_id IN (${placeholders(rows.length)}) ORDER BY ${ROLE_ORDER}`,
+      ...rows.map((r) => r.id),
+    );
+    const extras = await db.getAllAsync<ExtraRow>(
+      `SELECT * FROM outfit_extras WHERE outfit_id IN (${placeholders(rows.length)}) ORDER BY ${ROLE_ORDER}`,
       ...rows.map((r) => r.id),
     );
     return rows.map((r) => ({
@@ -75,6 +118,24 @@ export function createOutfitRepository(db: Database) {
       items: items
         .filter((i) => i.outfit_id === r.id)
         .map((i) => ({ clothingItemId: i.clothing_item_id, role: i.role })),
+      extras: extras
+        .filter((e) => e.outfit_id === r.id)
+        .map((e) => ({
+          pieceId: e.piece_id,
+          role: e.role,
+          kind: e.kind,
+          title: e.title,
+          category: e.category,
+          color: e.color,
+          price: e.price,
+          shipping: e.shipping,
+          currency: e.currency,
+          imageUrl: e.image_url,
+          productUrl: e.product_url,
+          store: e.store,
+          fetchedAt: e.fetched_at,
+          maxPrice: e.max_price,
+        })),
     }));
   }
 
@@ -112,12 +173,16 @@ export function createOutfitRepository(db: Database) {
         rec.signature,
       );
       if (existing) return existing.id;
-      const itemIds = rec.pieces.map((p) => p.item.id);
-      const owned = await db.getAllAsync<{ id: string }>(
-        `SELECT id FROM clothing_items WHERE user_id = ? AND id IN (${placeholders(itemIds.length)})`,
-        userId,
-        ...itemIds,
-      );
+      const extras = new Map((input.extras ?? []).map((e) => [e.pieceId, e]));
+      const itemIds = rec.pieces.map((p) => p.item.id).filter((id) => !extras.has(id));
+      const owned = itemIds.length
+        ? await db.getAllAsync<{ id: string }>(
+            `SELECT id FROM clothing_items WHERE user_id = ? AND id IN (${placeholders(itemIds.length)})`,
+            userId,
+            ...itemIds,
+          )
+        : [];
+      // Every piece is either a closet item of this user or an explicitly described extra (product or idea).
       if (owned.length !== new Set(itemIds).size) throw new Error('An outfit can only contain items from your closet');
       if (input.pieceIds.length !== rec.pieces.length) throw new Error('One id is needed per outfit piece');
       const f = rec.scores.factors;
@@ -141,6 +206,31 @@ export function createOutfitRepository(db: Database) {
           rec.explanation,
         );
         for (let i = 0; i < rec.pieces.length; i++) {
+          const extra = extras.get(rec.pieces[i].item.id);
+          if (extra) {
+            await db.runAsync(
+              `INSERT INTO outfit_extras (id, outfit_id, piece_id, role, kind, title, category, color, price, shipping,
+                 currency, image_url, product_url, store, fetched_at, max_price)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+              input.pieceIds[i],
+              input.id,
+              extra.pieceId,
+              rec.pieces[i].role,
+              extra.kind,
+              extra.title.slice(0, 200),
+              extra.category,
+              extra.color,
+              extra.price,
+              extra.shipping,
+              extra.currency,
+              extra.imageUrl,
+              extra.productUrl,
+              extra.store,
+              extra.fetchedAt,
+              extra.maxPrice,
+            );
+            continue;
+          }
           await db.runAsync(
             'INSERT INTO outfit_items (id, outfit_id, clothing_item_id, role) VALUES (?, ?, ?, ?)',
             input.pieceIds[i],

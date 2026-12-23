@@ -3,13 +3,19 @@
 ## Unreleased (feature/ai-stylist)
 
 ### Added
-- AI Stylist "Check on web" mode: search shops that deliver to Germany with a maximum price (10/20/50/100 € or any
-  amount), category, colour and men/women/unisex; shop links with the price filter applied where the shop supports it.
-- Live eBay.de prices through the PC server (optional, free eBay developer keys): price, shipping, total, cheapest
-  first, budget strictly enforced, unknown shipping disclosed or hidden.
-- "Complete it with your closet": one affordable product combined with clothes you own.
-- "Worth adding to your closet": pieces that would create the most new outfits.
-- "Find similar on the web" on every closet item.
+- AI Stylist redesigned as one experience: a single filter sheet (occasion, style, pieces, colours, season, budget,
+  My wardrobe on/off, New clothes from the internet on/off) and visual look cards.
+- Looks mix owned clothes (0 €) with real shop products (price + shipping) or, without a shop connection, pieces to
+  find with shop searches inside the remaining budget. Clear Yours / New / To find tags, item prices, total.
+- Strict budget: no look above the maximum; unknown shipping is shown, never guessed.
+- Look details: open product page, replace any piece within budget, like, not for me, save; saved looks keep product
+  snapshots (migration v4, `outfit_extras`) and appear in Saved.
+- Regenerate with the same filters; "Style this item" on closet items.
+- Server: Tradedoubler Products API provider (optional), multi-provider search, product category/colour/brand fields.
+- Shop connections screen with setup steps.
+
+### Removed
+- The separate "Check on web" panel (replaced by the unified stylist).
 
 ### Improved
 - Background removal: detailed second pass on photos of a person, colour-guided edges, smoothed outlines, hands and

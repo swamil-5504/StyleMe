@@ -18,7 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
@@ -50,6 +50,11 @@ class Product:
     condition: str | None
     source: str
     fetched_at: str
+    # What the shop says about the product, used by the app to place it in an outfit (never guessed here).
+    categories: list[str] = field(default_factory=list)
+    brand: str | None = None
+    color: str | None = None
+    availability: str | None = None
 
 
 class ShopError(Exception):
@@ -101,6 +106,8 @@ def parse_ebay_items(payload: dict, fetched_at: str) -> list[Product]:
                 condition=item.get("condition"),
                 source="eBay",
                 fetched_at=fetched_at,
+                categories=[c["categoryName"] for c in item.get("categories") or [] if c.get("categoryName")],
+                availability="In stock",  # search only returns live, buyable listings
             )
         )
     return products
@@ -181,7 +188,96 @@ class EbayProvider:
         return products
 
 
-PROVIDERS = {"ebay": EbayProvider()}
+def _price_value(text: str | None) -> float | None:
+    """'4,95', '4.95 EUR', 'Free', 'Kostenlos' -> float; anything else -> None (unknown, never guessed)."""
+    if text is None:
+        return None
+    t = str(text).strip().lower()
+    if t in ("free", "kostenlos", "gratis", "0", "0.0", "0.00", "0,00"):
+        return 0.0
+    num = "".join(ch for ch in t.replace(",", ".") if ch.isdigit() or ch == ".")
+    try:
+        return float(num) if num and num.count(".") <= 1 else None
+    except ValueError:
+        return None
+
+
+def parse_tradedoubler(payload: dict, fetched_at: str) -> list[Product]:
+    """Maps a Tradedoubler Products API response (https://dev.tradedoubler.com/products/publisher) to products.
+    Each offer is one shop's listing; only offers with a EUR price and a product URL are kept."""
+    products: list[Product] = []
+    for prod in payload.get("products", []) or []:
+        fields = {str(f.get("name", "")).lower(): f.get("value") for f in prod.get("fields") or []}
+        color = fields.get("colour") or fields.get("color") or fields.get("farbe")
+        image = (prod.get("productImage") or {}).get("url")
+        for offer in prod.get("offers") or []:
+            history = offer.get("priceHistory") or []
+            price = _money((history[-1] if history else {}).get("price")) if history else None
+            if price is None and prod.get("price") is not None and offer.get("currency") == "EUR":
+                price = (float(prod["price"]), "EUR")
+            url = offer.get("productUrl")
+            if not price or price[1] != "EUR" or not url:
+                continue
+            availability = offer.get("availability")
+            if availability and str(availability).lower() in ("out of stock", "nicht vorrätig", "ausverkauft"):
+                continue
+            shipping = _price_value(offer.get("shippingCost"))
+            products.append(
+                Product(
+                    id=f"td:{offer.get('id') or url}",
+                    title=str(prod.get("name", "")).strip(),
+                    price=round(price[0], 2),
+                    currency="EUR",
+                    shipping=shipping,
+                    total=round(price[0] + shipping, 2) if shipping is not None else None,
+                    image=image,
+                    url=url,
+                    seller=offer.get("programName"),
+                    condition=offer.get("condition"),
+                    source=offer.get("programName") or "Tradedoubler",
+                    fetched_at=fetched_at,
+                    categories=[c["name"] for c in prod.get("categories") or [] if c.get("name")],
+                    brand=prod.get("brand"),
+                    color=str(color) if color else None,
+                    availability=availability,
+                )
+            )
+    return products
+
+
+class TradedoublerProvider:
+    """Tradedoubler Products API (publisher). Needs a publisher account, a site, a PRODUCTS token and the feed ids of
+    advertiser programs that approved the site: TRADEDOUBLER_TOKEN and TRADEDOUBLER_FEED_IDS (comma-separated)."""
+
+    id = "tradedoubler"
+    name = "Tradedoubler"
+    URL = "https://api.tradedoubler.com/1.0/products.json"
+
+    @property
+    def configured(self) -> bool:
+        return bool(os.environ.get("TRADEDOUBLER_TOKEN") and os.environ.get("TRADEDOUBLER_FEED_IDS"))
+
+    def search(self, query: str, max_price: float | None, limit: int = 30, condition: str | None = None) -> list[Product]:
+        if not self.configured:
+            raise ShopError("not_configured", "Add TRADEDOUBLER_TOKEN and TRADEDOUBLER_FEED_IDS to server/.env.")
+        q = urllib.parse.quote
+        matrix = [f"q={q(query[:100])}", f"fid={q(os.environ['TRADEDOUBLER_FEED_IDS'].replace(' ', ''), safe=',')}",
+                  "currency=EUR", "orderBy=priceAsc", f"pageSize={max(1, min(limit, 50))}", "language=de"]
+        if max_price:
+            matrix.append(f"maxPrice={max_price:.2f}")
+        url = f"{self.URL};{';'.join(matrix)}?token={q(os.environ['TRADEDOUBLER_TOKEN'])}"
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url), timeout=20) as r:
+                payload = json.load(r)
+        except urllib.error.HTTPError as e:
+            raise ShopError("auth" if e.code == 403 else "provider", f"Tradedoubler search failed (HTTP {e.code}).") from e
+        except urllib.error.URLError as e:
+            raise ShopError("network", "Could not reach Tradedoubler from this PC.") from e
+        products = parse_tradedoubler(payload, time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()))
+        return [p for p in products if not max_price or p.price <= max_price]
+
+
+PROVIDERS = {"ebay": EbayProvider(), "tradedoubler": TradedoublerProvider()}
 
 
 def status() -> list[dict]:
@@ -189,7 +285,23 @@ def status() -> list[dict]:
 
 
 def search(provider: str, query: str, max_price: float | None, limit: int, condition: str | None) -> list[dict]:
-    p = PROVIDERS.get(provider)
-    if not p:
-        raise ShopError("unknown_provider", f"Unknown shop provider {provider!r}.")
-    return [asdict(x) for x in p.search(query, max_price, limit, condition)]
+    """provider 'all' searches every configured provider; one failing provider does not hide the others' results."""
+    if provider == "all":
+        chosen = [p for p in PROVIDERS.values() if p.configured]
+        if not chosen:
+            raise ShopError("not_configured", "No shop provider is set up on the PC (see server/.env.example).")
+    else:
+        p = PROVIDERS.get(provider)
+        if not p:
+            raise ShopError("unknown_provider", f"Unknown shop provider {provider!r}.")
+        chosen = [p]
+    results: list[Product] = []
+    errors: list[ShopError] = []
+    for p in chosen:
+        try:
+            results.extend(p.search(query, max_price, limit, condition))
+        except ShopError as e:
+            errors.append(e)
+    if errors and not results and len(errors) == len(chosen):
+        raise errors[0]
+    return [asdict(x) for x in results]

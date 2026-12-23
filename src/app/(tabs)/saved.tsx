@@ -10,7 +10,10 @@ import { Icon } from '@/components/Icon';
 import { GarmentGlyph } from '@/components/illustrations/GarmentGlyph';
 import { Screen } from '@/components/Screen';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { LookPreview } from '@/features/discover/components/LookPieces';
+import { lookFromSaved, useEngines } from '@/features/discover/useDiscover';
 import { OCCASIONS } from '@/features/profile/preferences';
+import { euro } from '@/features/shopping/components/ProductCard';
 import { OutfitComposition } from '@/features/stylist/components/OutfitComposition';
 import { outfitFromSignature, useSavedOutfits } from '@/features/stylist/useStylist';
 import { useWardrobeItems } from '@/features/wardrobe/useWardrobe';
@@ -22,14 +25,19 @@ export default function Saved() {
   const { data: outfits = [], isLoading } = useSavedOutfits();
   const { data: items = [] } = useWardrobeItems();
   const [favouritesOnly, setFavouritesOnly] = useState(false);
+  const { engine } = useEngines();
 
   const cards = useMemo(
     () =>
       outfits
         .filter((o) => !favouritesOnly || o.isFavorite)
-        .map((o) => ({ outfit: o, pieces: outfitFromSignature(o.signature, items) }))
+        .map((o) => {
+          // Looks with new pieces (shop products, ideas) are rebuilt from their saved snapshot.
+          const look = o.extras.length ? lookFromSaved(o, items, engine) : null;
+          return { outfit: o, look, pieces: look ? look.pieces : outfitFromSignature(o.signature, items) };
+        })
         .filter((c) => c.pieces !== null),
-    [outfits, items, favouritesOnly],
+    [outfits, items, favouritesOnly, engine],
   );
 
   return (
@@ -39,7 +47,7 @@ export default function Saved() {
         <EmptyState
           illustration={<GarmentGlyph kind="shoe" size={104} />}
           title="Nothing saved"
-          description="Save outfits from the AI Stylist and they will be kept here, built from clothes you own."
+          description="Save looks from the AI Stylist and they will be kept here, with the prices and links of any new pieces."
           action={<Button label="Open AI Stylist" variant="secondary" onPress={() => router.navigate('/stylist')} />}
         />
       ) : (
@@ -57,16 +65,22 @@ export default function Saved() {
             />
           </ChipGroup>
           <View style={styles.grid}>
-            {cards.map(({ outfit, pieces }) => (
+            {cards.map(({ outfit, pieces, look }) => (
               <Pressable
                 key={outfit.id}
                 accessibilityRole="button"
                 accessibilityLabel={`${outfit.name}${outfit.isFavorite ? ', favourite' : ''}`}
                 onPress={() =>
-                  router.push({ pathname: '/outfit/[signature]', params: { signature: outfit.signature } })
+                  look
+                    ? router.push({ pathname: '/look/[id]', params: { id: outfit.signature } })
+                    : router.push({ pathname: '/outfit/[signature]', params: { signature: outfit.signature } })
                 }
                 style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-                <OutfitComposition pieces={pieces!} aspectRatio={0.9} />
+                {look ? (
+                  <LookPreview look={look} aspectRatio={0.9} />
+                ) : (
+                  <OutfitComposition pieces={pieces!} aspectRatio={0.9} />
+                )}
                 <View style={styles.body}>
                   <View style={styles.titleRow}>
                     <AppText variant="bodyStrong" numberOfLines={1} style={styles.flex}>
@@ -79,6 +93,7 @@ export default function Saved() {
                       outfit.overallScore !== null ? `${Math.round(outfit.overallScore)} match` : null,
                       occasionLabel(outfit.occasion),
                       `${pieces!.length} pieces`,
+                      look && look.cost.total > 0 ? euro(look.cost.total) : null,
                     ]
                       .filter(Boolean)
                       .join(' · ')}

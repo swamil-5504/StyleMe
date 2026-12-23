@@ -3,7 +3,11 @@ import * as Crypto from 'expo-crypto';
 import { useMemo } from 'react';
 
 import { getDatabase } from '@/database/database';
-import { createOutfitRepository, type SavedOutfit } from '@/database/repositories/outfitRepository';
+import {
+  createOutfitRepository,
+  type SaveOutfitInput,
+  type SavedOutfit,
+} from '@/database/repositories/outfitRepository';
 import { useProfile } from '@/features/profile/useProfile';
 import { contextOf, useStylistContext } from '@/features/stylist/context';
 import { useWardrobeItems } from '@/features/wardrobe/useWardrobe';
@@ -145,7 +149,16 @@ export function useSaveOutfit() {
   const userId = useUserId();
   const invalidate = useInvalidateOutfits();
   return useMutation({
-    mutationFn: async ({ outfit, context }: { outfit: Recommendation; context: RecommendationContext }) => {
+    mutationFn: async ({
+      outfit,
+      context,
+      extras,
+    }: {
+      outfit: Recommendation;
+      context: RecommendationContext;
+      /** Pieces that are not closet items (shop products, ideas). */
+      extras?: SaveOutfitInput['extras'];
+    }) => {
       const repo = await repository();
       const user = requireUser(userId);
       const id = await repo.saveOutfit(user, {
@@ -154,6 +167,7 @@ export function useSaveOutfit() {
         occasion: context.occasion,
         season: context.season,
         pieceIds: outfit.pieces.map(() => Crypto.randomUUID()),
+        extras,
       });
       await repo.addFeedback(user, {
         id: Crypto.randomUUID(),

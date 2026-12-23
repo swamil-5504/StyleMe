@@ -275,6 +275,74 @@ describe('outfitRepository', () => {
     return { db, wardrobe, outfits: createOutfitRepository(db), rec };
   }
 
+  it('saves a mixed outfit: owned items plus a shop product snapshot and an idea', async () => {
+    const { outfits, rec, wardrobe } = await setup();
+    const top = rec.pieces.find((p: { role: string }) => p.role === 'top');
+    const product = { ...top.item, id: 'shop:ebay:1', name: 'Hemd weiß' };
+    const idea = { ...rec.pieces.find((p: { role: string }) => p.role === 'shoes').item, id: 'idea:sneakers:white' };
+    const pieces = rec.pieces.map((p: { role: string; item: { id: string } }) =>
+      p.role === 'top' ? { ...p, item: product } : p.role === 'shoes' ? { ...p, item: idea } : p,
+    );
+    const mixed = {
+      ...rec,
+      pieces,
+      signature: pieces
+        .map((p: { item: { id: string } }) => p.item.id)
+        .sort()
+        .join('+'),
+    };
+    const extra = (pieceId: string, kind: 'product' | 'idea') => ({
+      pieceId,
+      kind,
+      title: kind === 'product' ? 'Hemd weiß' : 'White sneakers',
+      category: kind === 'product' ? 'shirt' : 'sneakers',
+      color: 'white',
+      price: kind === 'product' ? 7.5 : null,
+      shipping: kind === 'product' ? 2 : null,
+      currency: kind === 'product' ? 'EUR' : null,
+      imageUrl: kind === 'product' ? 'https://i.ebayimg.com/1.jpg' : null,
+      productUrl: kind === 'product' ? 'https://www.ebay.de/itm/1' : null,
+      store: kind === 'product' ? 'eBay' : null,
+      fetchedAt: kind === 'product' ? '2026-12-23T10:00:00Z' : null,
+      maxPrice: kind === 'idea' ? 10 : null,
+    });
+    await outfits.saveOutfit('u1', {
+      id: 'm1',
+      recommendation: mixed,
+      occasion: null,
+      season: null,
+      pieceIds: ['a', 'b', 'c'],
+      extras: [extra('shop:ebay:1', 'product'), extra('idea:sneakers:white', 'idea')],
+    });
+    const [saved] = await outfits.listOutfits('u1');
+    expect(saved.items.map((i: { clothingItemId: string }) => i.clothingItemId)).toEqual(['bottom']);
+    expect(saved.extras.map((e: { kind: string; role: string }) => `${e.kind}:${e.role}`)).toEqual([
+      'product:top',
+      'idea:shoes',
+    ]);
+    expect(saved.extras[0]).toMatchObject({ price: 7.5, shipping: 2, productUrl: 'https://www.ebay.de/itm/1' });
+    // Shop products are never added to the closet.
+    expect((await wardrobe.listItems('u1')).map((i: { id: string }) => i.id).sort()).toEqual([
+      'bottom',
+      'shoes',
+      'top',
+    ]);
+    // A piece that is neither owned nor described as an extra is refused.
+    await expect(
+      outfits.saveOutfit('u1', {
+        id: 'm2',
+        recommendation: { ...mixed, signature: 'other' },
+        occasion: null,
+        season: null,
+        pieceIds: ['x', 'y', 'z'],
+        extras: [],
+      }),
+    ).rejects.toThrow('only contain items from your closet');
+    // Deleting the outfit removes its extras.
+    await outfits.deleteOutfit('u1', 'm1');
+    expect(await outfits.listOutfits('u1')).toEqual([]);
+  });
+
   it('saves a recommendation with its scores and items, once per combination', async () => {
     const { outfits, rec } = await setup();
     const id = await outfits.saveOutfit('u1', {

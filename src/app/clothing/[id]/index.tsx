@@ -11,7 +11,7 @@ import { IconButton } from '@/components/IconButton';
 import { ListRow, ListSection } from '@/components/ListRow';
 import { TextLink } from '@/components/TextLink';
 import { labelFor } from '@/features/profile/preferences';
-import { useWebSearch } from '@/features/shopping/store';
+import { useDiscoverFilters } from '@/features/discover/filters';
 import {
   CATEGORY_GROUPS,
   ITEM_FITS,
@@ -214,10 +214,10 @@ export default function ClothingDetail() {
           />
           <Button label="Replace photo" variant="secondary" loading={replace.isPending} onPress={replacePhoto} />
           <Button
-            label="Find similar on the web"
+            label="Style this item"
             variant="secondary"
             onPress={() => {
-              useWebSearch.getState().searchFor({ category: item.category, color: item.primaryColor });
+              useDiscoverFilters.getState().setFilters({ anchorItemId: item.id });
               router.navigate('/stylist');
             }}
           />
