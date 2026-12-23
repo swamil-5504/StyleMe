@@ -2,41 +2,44 @@ import { Image } from 'expo-image';
 import { StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/AppText';
-import { GarmentGlyph, type GarmentKind } from '@/components/illustrations/GarmentGlyph';
+import { artFor, GarmentArt } from '@/components/illustrations/GarmentArt';
 import type { Look, LookPiece } from '@/features/discover/generate';
 import { euro } from '@/features/shopping/components/ProductCard';
-import { OutfitComposition } from '@/features/stylist/components/OutfitComposition';
+import { isSample } from '@/features/discover/sampleCatalog';
+import { imagePathOf, OutfitComposition } from '@/features/stylist/components/OutfitComposition';
 import { ClothingImage } from '@/features/wardrobe/components/ClothingImage';
 import { CATEGORIES, WARDROBE_COLORS } from '@/features/wardrobe/catalog';
-import type { OutfitPiece, OutfitRole } from '@/ml/recommendations/types';
+import type { ClothingItem } from '@/features/wardrobe/model';
+import type { OutfitPiece } from '@/ml/recommendations/types';
 import { colors, radius, spacing } from '@/theme/tokens';
-
-const GLYPH: Record<OutfitRole, GarmentKind> = {
-  top: 'tee',
-  dress: 'tee',
-  bottom: 'trousers',
-  shoes: 'shoe',
-  outerwear: 'jacket',
-  accessory: 'tee',
-};
 
 export const swatchOf = (color: string | null) => WARDROBE_COLORS.find((c) => c.id === color)?.hex ?? colors.textSubtle;
 
-/** "Yours", "New", "Idea": who a piece belongs to, always shown next to it. */
+const sampleOf = (piece: LookPiece) => piece.source.kind === 'product' && isSample(piece.source.product);
+
+/** "Yours", "New", "Sample", "To find": who a piece belongs to, always shown next to it. */
 export function SourceTag({ piece, compact }: { piece: LookPiece; compact?: boolean }) {
   const kind = piece.source.kind;
-  const style = kind === 'owned' ? styles.tagOwned : kind === 'product' ? styles.tagNew : styles.tagIdea;
-  const label = kind === 'owned' ? 'Yours' : kind === 'product' ? 'New' : 'To find';
+  const sample = sampleOf(piece);
+  const style =
+    kind === 'owned'
+      ? styles.tagOwned
+      : sample
+        ? styles.tagSample
+        : kind === 'product'
+          ? styles.tagNew
+          : styles.tagIdea;
+  const label = kind === 'owned' ? 'Yours' : sample ? 'Sample' : kind === 'product' ? 'New' : 'To find';
   return (
     <View style={[styles.tag, style, compact && styles.tagCompact]}>
-      <AppText variant="caption" color={kind === 'product' ? 'onAccent' : 'text'} style={styles.tagText}>
+      <AppText variant="caption" color={kind === 'product' && !sample ? 'onAccent' : 'text'} style={styles.tagText}>
         {label}
       </AppText>
     </View>
   );
 }
 
-/** Price line for a piece: owned 0 €, product its real price, idea "up to" its share of the budget. */
+/** Price line for a piece: owned 0 €, product its real (or sample) price, idea "up to" its share of the budget. */
 export function pieceCost(piece: LookPiece): string {
   if (piece.source.kind === 'owned') return '0 €';
   if (piece.source.kind === 'idea') return piece.maxPrice != null ? `up to ${euro(piece.maxPrice)}` : 'any price';
@@ -49,112 +52,112 @@ export function ideaLabel(piece: LookPiece): string {
   return [color, color ? category.toLowerCase() : category].filter(Boolean).join(' ');
 }
 
-function ColorDot({ color }: { color: string | null }) {
-  return <View style={[styles.dot, { backgroundColor: swatchOf(color) }]} />;
+/** Name to show for a piece: the product's own title, or the owned item's name, or "Black jeans" for an idea. */
+export function pieceName(piece: LookPiece): string {
+  if (piece.source.kind === 'product') return piece.source.product.title;
+  if (piece.source.kind === 'idea') return ideaLabel(piece);
+  return piece.item.name;
 }
 
-function IdeaTile({ piece }: { piece: LookPiece }) {
+/** The picture of a piece, filling its parent: photo, cut-out, or an illustration for samples and ideas. */
+export function PieceVisual({ piece, size }: { piece: LookPiece; size: number }) {
+  const { source, item } = piece;
+  if (source.kind === 'product' && source.product.image) {
+    return <Image source={{ uri: source.product.image }} contentFit="contain" style={styles.inset} transition={150} />;
+  }
+  if (source.kind === 'owned') {
+    return <ClothingImage path={imagePathOf(item as Partial<ClothingItem>)} fit="contain" style={styles.inset} />;
+  }
   return (
-    <View style={styles.idea}>
-      <GarmentGlyph kind={GLYPH[piece.role]} size={56} color={colors.textMuted} />
-      <View style={styles.ideaLabel}>
-        <ColorDot color={piece.item.primaryColor} />
-        <AppText variant="caption" numberOfLines={1}>
-          {ideaLabel(piece)}
-        </AppText>
-      </View>
+    <View style={[styles.art, source.kind === 'idea' && styles.ideaArt]}>
+      <GarmentArt kind={artFor(item.category)} color={swatchOf(item.primaryColor)} size={size} id={item.id} />
     </View>
   );
 }
 
-function ProductTile({ uri }: { uri: string | null }) {
-  return (
-    <View style={styles.product}>
-      {uri ? (
-        <Image source={{ uri }} contentFit="contain" style={StyleSheet.absoluteFill} transition={120} />
-      ) : (
-        <AppText variant="caption" color="textSubtle">
-          No image
-        </AppText>
-      )}
-    </View>
-  );
-}
-
-/** Large flat-lay of the look. Owned pieces are cut-outs; shop products sit on a white card; ideas are outlines. */
+/** Lookbook board of the look: every piece in its own tile with who it belongs to and, if bought, its price. */
 export function LookPreview({ look, aspectRatio = 1 }: { look: Look; aspectRatio?: number }) {
   const byId = new Map(look.pieces.map((p) => [p.item.id, p]));
+  const allOwned = look.pieces.every((p) => p.source.kind === 'owned');
   return (
     <OutfitComposition
       pieces={look.pieces}
       aspectRatio={aspectRatio}
       renderPiece={(p: OutfitPiece) => {
         const piece = byId.get(p.item.id);
-        if (!piece || piece.source.kind === 'owned') return undefined;
+        if (!piece) return undefined;
         return (
-          <View style={styles.fill}>
-            {piece.source.kind === 'product' ? (
-              <ProductTile uri={piece.source.product.image} />
-            ) : (
-              <IdeaTile piece={piece} />
+          <>
+            <PieceVisual piece={piece} size={p.role === 'shoes' || p.role === 'accessory' ? 90 : 150} />
+            {allOwned ? null : (
+              <View style={styles.cornerTag}>
+                <SourceTag piece={piece} compact />
+              </View>
             )}
-            <View style={styles.cornerTag}>
-              <SourceTag piece={piece} compact />
-            </View>
-          </View>
+            {piece.source.kind === 'product' ? (
+              <View style={styles.pricePill}>
+                <AppText variant="caption" style={styles.priceText}>
+                  {euro(piece.source.product.price)}
+                </AppText>
+              </View>
+            ) : null}
+          </>
         );
       }}
     />
   );
 }
 
-/** Small tile of one piece for strips and lists. */
+/** Small square tile of one piece for lists. */
 export function PieceThumb({ piece, size = 64 }: { piece: LookPiece; size?: number }) {
-  const box = { width: size, height: size };
-  if (piece.source.kind === 'product') {
-    return (
-      <View style={[styles.thumb, styles.productThumb, box]}>
-        <ProductTile uri={piece.source.product.image} />
-      </View>
-    );
-  }
-  if (piece.source.kind === 'idea') {
-    return (
-      <View style={[styles.thumb, styles.idea, box]}>
-        <GarmentGlyph kind={GLYPH[piece.role]} size={size * 0.55} color={colors.textMuted} />
-        <View style={styles.thumbDot}>
-          <ColorDot color={piece.item.primaryColor} />
-        </View>
-      </View>
-    );
-  }
-  const item = piece.item as {
-    transparentImagePath?: string | null;
-    thumbnailPath?: string | null;
-    originalImagePath?: string | null;
-  };
   return (
-    <ClothingImage
-      path={item.transparentImagePath ?? item.thumbnailPath ?? item.originalImagePath ?? null}
-      fit="contain"
-      style={[styles.thumb, styles.ownedThumb, box]}
-    />
+    <View style={[styles.thumb, { width: size, height: size }]}>
+      <PieceVisual piece={piece} size={size * 0.8} />
+    </View>
   );
 }
 
-/** One row per piece under a look card: image, who it belongs to, price. */
-export function PieceStrip({ look }: { look: Look }) {
+/** One row per piece under a look: picture, name, shop or "in your closet", price. */
+export function PieceList({ look }: { look: Look }) {
   return (
-    <View style={styles.strip}>
-      {look.pieces.map((p) => (
-        <View key={p.item.id} style={styles.stripItem}>
-          <PieceThumb piece={p} size={56} />
-          <SourceTag piece={p} compact />
-          <AppText variant="caption" color={p.source.kind === 'owned' ? 'textMuted' : 'text'} numberOfLines={1}>
-            {pieceCost(p)}
-          </AppText>
-        </View>
-      ))}
+    <View style={styles.list}>
+      {look.pieces.map((p) => {
+        const product = p.source.kind === 'product' ? p.source.product : null;
+        const meta =
+          p.source.kind === 'owned'
+            ? 'In your closet'
+            : product
+              ? isSample(product)
+                ? 'Sample piece · example price'
+                : [
+                    product.source,
+                    product.shipping === null
+                      ? 'shipping not stated'
+                      : product.shipping === 0
+                        ? 'free shipping'
+                        : `+ ${euro(product.shipping)} shipping`,
+                  ].join(' · ')
+              : 'Piece to find';
+        return (
+          <View key={p.item.id} style={styles.row}>
+            <PieceThumb piece={p} size={52} />
+            <View style={styles.rowText}>
+              <AppText variant="bodyStrong" numberOfLines={1}>
+                {pieceName(p)}
+              </AppText>
+              <AppText variant="caption" color="textMuted" numberOfLines={1}>
+                {meta}
+              </AppText>
+            </View>
+            <View style={styles.rowEnd}>
+              <SourceTag piece={p} compact />
+              <AppText variant="caption" color={p.source.kind === 'owned' ? 'textMuted' : 'text'}>
+                {pieceCost(p)}
+              </AppText>
+            </View>
+          </View>
+        );
+      })}
     </View>
   );
 }
@@ -172,6 +175,7 @@ export function costLine(look: Look): { headline: string; detail: string | null 
       parts.push(`+ shipping not stated for ${c.shippingUnknown} item${c.shippingUnknown > 1 ? 's' : ''}`);
     }
   }
+  if (look.pieces.some(sampleOf)) parts.push('example prices from the sample catalogue');
   if (c.ideas) {
     const each = look.pieces.find((p) => p.source.kind === 'idea')?.maxPrice;
     parts.push(
@@ -182,46 +186,45 @@ export function costLine(look: Look): { headline: string; detail: string | null 
 }
 
 const styles = StyleSheet.create({
-  fill: { flex: 1 },
-  product: {
-    flex: 1,
-    backgroundColor: '#FFFFFF',
-    borderRadius: radius.md,
-    overflow: 'hidden',
+  inset: { position: 'absolute', top: '7%', left: '7%', right: '7%', bottom: '7%', backgroundColor: 'transparent' },
+  art: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     alignItems: 'center',
     justifyContent: 'center',
+    padding: '8%',
   },
-  idea: {
-    flex: 1,
-    borderRadius: radius.md,
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: colors.textSubtle,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: 'rgba(255,255,255,0.35)',
-  },
-  cornerTag: { position: 'absolute', top: 4, left: 4 },
-  ideaLabel: {
+  ideaArt: { opacity: 0.55 },
+  cornerTag: { position: 'absolute', bottom: 6, left: 6 },
+  pricePill: {
     position: 'absolute',
     bottom: 6,
-    left: 6,
     right: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
+    paddingHorizontal: 7,
+    paddingVertical: 2,
+    borderRadius: radius.pill,
+    backgroundColor: 'rgba(34,34,34,0.82)',
   },
-  dot: { width: 10, height: 10, borderRadius: 5, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.textMuted },
-  thumbDot: { position: 'absolute', bottom: 5, right: 5 },
+  priceText: { color: colors.onInk, fontSize: 11, lineHeight: 15, fontWeight: '600' },
   tag: { paddingHorizontal: spacing.sm, paddingVertical: 2, borderRadius: radius.pill, alignSelf: 'flex-start' },
   tagCompact: { paddingHorizontal: 6, paddingVertical: 1 },
   tagText: { fontSize: 11, lineHeight: 15, fontWeight: '600' },
   tagOwned: { backgroundColor: colors.surface, borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
   tagNew: { backgroundColor: colors.accent },
+  tagSample: { backgroundColor: '#E6E1F0' },
   tagIdea: { backgroundColor: colors.accentSoft },
-  thumb: { borderRadius: radius.md, overflow: 'hidden' },
-  ownedThumb: { backgroundColor: colors.garmentBackdrop },
-  productThumb: { borderWidth: StyleSheet.hairlineWidth, borderColor: colors.border },
-  strip: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' },
-  stripItem: { alignItems: 'center', gap: 4, width: 64 },
+  thumb: {
+    borderRadius: radius.md,
+    overflow: 'hidden',
+    backgroundColor: '#FFFFFF',
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: colors.border,
+  },
+  list: { gap: spacing.sm },
+  row: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  rowText: { flex: 1, gap: 1 },
+  rowEnd: { alignItems: 'flex-end', gap: 3 },
 });

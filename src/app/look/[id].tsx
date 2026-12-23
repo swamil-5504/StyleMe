@@ -8,7 +8,15 @@ import { EmptyState } from '@/components/EmptyState';
 import { IconButton } from '@/components/IconButton';
 import { GarmentGlyph } from '@/components/illustrations/GarmentGlyph';
 import { Screen } from '@/components/Screen';
-import { costLine, LookPreview, pieceCost, PieceThumb, SourceTag } from '@/features/discover/components/LookPieces';
+import {
+  costLine,
+  LookPreview,
+  pieceCost,
+  pieceName,
+  PieceThumb,
+  SourceTag,
+} from '@/features/discover/components/LookPieces';
+import { isSample } from '@/features/discover/sampleCatalog';
 import { useDiscoverFilters } from '@/features/discover/filters';
 import { replaceOptions, type Look, type LookPiece, type Pool } from '@/features/discover/generate';
 import { extrasOf, lookFromSaved, useEngines, useLookStore } from '@/features/discover/useDiscover';
@@ -62,7 +70,10 @@ function PieceRow({
     [open, pool, look, piece.role, filters, context, engine],
   );
   const src = piece.source;
-  const gender = genderFrom(profile?.preferences.clothingPreferences ?? []);
+  const gender = filters.gender ?? genderFrom(profile?.preferences.clothingPreferences ?? []);
+  const sample = src.kind === 'product' && isSample(src.product);
+  // Pieces without a real listing (ideas, sample pieces) get shop searches inside their price.
+  const findLimit = src.kind === 'idea' ? (piece.maxPrice ?? null) : src.kind === 'product' ? src.product.price : null;
 
   return (
     <View style={styles.piece}>
@@ -76,26 +87,28 @@ function PieceRow({
             <SourceTag piece={piece} compact />
           </View>
           <AppText variant="bodyStrong" numberOfLines={2}>
-            {src.kind === 'idea' ? `${piece.item.primaryColor ?? ''} ${piece.item.category}`.trim() : piece.item.name}
+            {pieceName(piece)}
           </AppText>
           <AppText variant="caption" color="textMuted">
-            {src.kind === 'product'
-              ? `${euro(src.product.price)} · ${
-                  src.product.shipping === null
-                    ? 'shipping not stated'
-                    : src.product.shipping === 0
-                      ? 'free shipping'
-                      : `+ ${euro(src.product.shipping)} shipping`
-                } · ${src.product.source}`
-              : src.kind === 'idea'
-                ? `To find · ${pieceCost(piece)}`
-                : 'In your closet · 0 €'}
+            {sample && src.kind === 'product'
+              ? `Sample piece, not a real product · example price ${euro(src.product.price)}`
+              : src.kind === 'product'
+                ? `${euro(src.product.price)} · ${
+                    src.product.shipping === null
+                      ? 'shipping not stated'
+                      : src.product.shipping === 0
+                        ? 'free shipping'
+                        : `+ ${euro(src.product.shipping)} shipping`
+                  } · ${src.product.source}`
+                : src.kind === 'idea'
+                  ? `To find · ${pieceCost(piece)}`
+                  : 'In your closet · 0 €'}
           </AppText>
         </View>
       </View>
 
       <View style={styles.pieceActions}>
-        {src.kind === 'product' ? (
+        {src.kind === 'product' && !sample ? (
           <Button
             label={`Open in ${src.product.source}`}
             variant="secondary"
@@ -114,7 +127,12 @@ function PieceRow({
         ) : null}
       </View>
 
-      {src.kind === 'idea' ? (
+      {src.kind === 'idea' || sample ? (
+        <AppText variant="caption" color="textMuted">
+          Find a real one{findLimit != null ? ` up to ${euro(findLimit)}` : ''}:
+        </AppText>
+      ) : null}
+      {src.kind === 'idea' || sample ? (
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.shops}>
           {PRICED_SHOPS.map((shop) => (
             <Pressable
@@ -124,15 +142,15 @@ function PieceRow({
               onPress={() =>
                 openProduct(
                   shop.url({
-                    query: searchQuery({ category: src.category, color: src.color, gender }),
-                    maxPrice: piece.maxPrice ?? null,
+                    query: searchQuery({ category: piece.item.category, color: piece.item.primaryColor, gender }),
+                    maxPrice: findLimit,
                   }),
                 )
               }
               style={styles.shopChip}>
               <AppText variant="caption">
                 {shop.name}
-                {piece.maxPrice != null ? ` ≤ ${euro(piece.maxPrice)}` : ''}
+                {findLimit != null ? ` ≤ ${euro(findLimit)}` : ''}
               </AppText>
             </Pressable>
           ))}

@@ -277,21 +277,34 @@ class TradedoublerProvider:
         return [p for p in products if not max_price or p.price <= max_price]
 
 
-PROVIDERS = {"ebay": EbayProvider(), "tradedoubler": TradedoublerProvider()}
+def _providers() -> dict:
+    from .feeds import FeedProvider  # local import: feeds builds on this module
+
+    return {"feeds": FeedProvider(), "ebay": EbayProvider(), "tradedoubler": TradedoublerProvider()}
+
+
+_PROVIDERS: dict | None = None
+
+
+def providers() -> dict:
+    global _PROVIDERS
+    if _PROVIDERS is None:
+        _PROVIDERS = _providers()
+    return _PROVIDERS
 
 
 def status() -> list[dict]:
-    return [{"id": p.id, "name": p.name, "configured": p.configured} for p in PROVIDERS.values()]
+    return [{"id": p.id, "name": p.name, "configured": p.configured} for p in providers().values()]
 
 
 def search(provider: str, query: str, max_price: float | None, limit: int, condition: str | None) -> list[dict]:
     """provider 'all' searches every configured provider; one failing provider does not hide the others' results."""
     if provider == "all":
-        chosen = [p for p in PROVIDERS.values() if p.configured]
+        chosen = [p for p in providers().values() if p.configured]
         if not chosen:
             raise ShopError("not_configured", "No shop provider is set up on the PC (see server/.env.example).")
     else:
-        p = PROVIDERS.get(provider)
+        p = providers().get(provider)
         if not p:
             raise ShopError("unknown_provider", f"Unknown shop provider {provider!r}.")
         chosen = [p]

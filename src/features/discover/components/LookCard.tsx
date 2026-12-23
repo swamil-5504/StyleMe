@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, View } from 'react-native';
 import { AppText } from '@/components/AppText';
 import { IconButton } from '@/components/IconButton';
 import type { Look } from '@/features/discover/generate';
-import { costLine, LookPreview, PieceStrip } from '@/features/discover/components/LookPieces';
+import { costLine, LookPreview, PieceList } from '@/features/discover/components/LookPieces';
 import { ScoreBadge } from '@/features/stylist/components/ScoreBadge';
 import { colors, radius, shadow, spacing } from '@/theme/tokens';
 
@@ -33,25 +33,30 @@ export function LookCard({ look, saved, liked, onOpen, onSave, onLike, onDislike
         accessibilityLabel={`${look.recommendation.title}. ${KIND_LABEL[look.kind]}. ${cost.headline}. Open details`}
         onPress={onOpen}
         style={({ pressed }) => pressed && styles.pressed}>
-        <LookPreview look={look} aspectRatio={1} />
+        <LookPreview look={look} aspectRatio={0.86} />
         <View style={styles.badge}>
           <ScoreBadge score={look.recommendation.scores.overall} />
         </View>
-        <View style={[styles.kind, look.kind !== 'owned' && styles.kindNew]}>
-          <AppText variant="caption" color={look.kind === 'owned' ? 'text' : 'onAccent'} style={styles.kindText}>
-            {KIND_LABEL[look.kind]}
-          </AppText>
-        </View>
       </Pressable>
       <View style={styles.body}>
-        <AppText variant="heading" numberOfLines={1}>
-          {look.recommendation.title}
-        </AppText>
-        <PieceStrip look={look} />
+        <View style={styles.titleBlock}>
+          <View style={[styles.kind, look.kind !== 'owned' && styles.kindNew]}>
+            <AppText variant="caption" color={look.kind === 'owned' ? 'text' : 'onAccent'} style={styles.kindText}>
+              {KIND_LABEL[look.kind]}
+            </AppText>
+          </View>
+          <AppText variant="title" numberOfLines={1}>
+            {look.recommendation.title}
+          </AppText>
+          <AppText variant="caption" color="textMuted" numberOfLines={2}>
+            {look.recommendation.explanation}
+          </AppText>
+        </View>
+        <PieceList look={look} />
         <View style={styles.costRow}>
           <View style={styles.flex}>
-            <AppText variant="caption" color="textMuted">
-              Extra cost
+            <AppText variant="overline" color="textMuted">
+              {look.kind === 'owned' ? 'Cost' : 'To buy'}
             </AppText>
             <AppText variant="title">{cost.headline}</AppText>
           </View>
@@ -93,17 +98,16 @@ const styles = StyleSheet.create({
   pressed: { opacity: 0.9 },
   badge: { position: 'absolute', top: spacing.md, left: spacing.md },
   kind: {
-    position: 'absolute',
-    top: spacing.md,
-    right: spacing.md,
+    alignSelf: 'flex-start',
     paddingHorizontal: spacing.sm,
     paddingVertical: 3,
     borderRadius: radius.pill,
-    backgroundColor: colors.surfaceRaised,
+    backgroundColor: colors.surface,
   },
   kindNew: { backgroundColor: colors.accent },
   kindText: { fontWeight: '600' },
-  body: { gap: spacing.md, paddingHorizontal: spacing.xs },
+  body: { gap: spacing.lg, paddingHorizontal: spacing.xs },
+  titleBlock: { gap: spacing.xs },
   costRow: {
     flexDirection: 'row',
     alignItems: 'flex-end',

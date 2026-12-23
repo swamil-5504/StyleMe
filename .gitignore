@@ -70,3 +70,5 @@ __pycache__/
 *.pyc
 server/logs/
 server/.env
+
+server/feeds/

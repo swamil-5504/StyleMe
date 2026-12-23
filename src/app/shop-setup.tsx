@@ -32,8 +32,8 @@ export default function ShopSetup() {
       <AppText variant="title">Real products in your looks</AppText>
       <AppText variant="body" color="textMuted" style={styles.lead}>
         StyleMe never makes up products or prices. New pieces with a price come from a shop&apos;s official product
-        data, fetched by the StyleMe server on your PC; its keys stay on the PC. Without a connection, the stylist still
-        suggests pieces to find, with shop searches inside your budget.
+        data, fetched by the StyleMe server on your PC; its keys stay on the PC. Until one is connected, Explore shows a
+        clearly labelled sample catalogue with example prices.
       </AppText>
 
       <View style={styles.card}>
@@ -66,7 +66,21 @@ export default function ShopSetup() {
       </View>
 
       <View style={styles.section}>
-        <AppText variant="heading">eBay (free, recommended)</AppText>
+        <AppText variant="heading">Product feeds (Awin, Adtraction, CJ, Impact …)</AppText>
+        <AppText variant="caption" color="textMuted">
+          Affiliate networks give approved partners free product feeds of fashion shops: real photos, prices, shipping
+          and links, refreshed daily. StyleMe reads any feed in Google Merchant or network CSV/XML format.
+        </AppText>
+        <Step n={1}>Sign up as a publisher (free) at a network, e.g. awin.com, and add your website or app.</Step>
+        <Step n={2}>Apply to fashion shops that deliver to Germany; feeds appear once a shop approves you.</Step>
+        <Step n={3}>Copy the feed download link (Awin: Toolbox → Create-a-Feed → CSV → copy link).</Step>
+        <Step n={4}>
+          Paste it into server/.env as PRODUCT_FEED_URLS (several links separated by spaces) and restart npm run server.
+        </Step>
+      </View>
+
+      <View style={styles.section}>
+        <AppText variant="heading">eBay (free)</AppText>
         <AppText variant="caption" color="textMuted">
           New and used fashion on eBay.de, buy-it-now listings that ship to Germany, with shipping costs.
         </AppText>

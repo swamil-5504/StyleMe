@@ -3,7 +3,16 @@
 ## Unreleased (feature/ai-stylist)
 
 ### Added
-- AI Stylist redesigned as one experience: a single filter sheet (occasion, style, pieces, colours, season, budget,
+- AI Stylist with two tabs: **My wardrobe** (owned clothes only, instant occasion/season/style chips) and
+  **Explore fashion** (filter panel with clothing All/Women/Men, budget, wardrobe/online switches, more filters in a
+  sheet, **Generate outfits**).
+- Lookbook board for every outfit: pieces in identical white tiles, body pieces in a wide column, layer/shoes/
+  accessory beside them; tags (Yours / New / Sample) and price pills on the tiles; piece list with names, shop and
+  price under each look.
+- Sample catalogue (clearly labelled, illustrated, example prices) while no real product source is connected.
+- Server: product feeds from affiliate networks (Awin, Adtraction, CJ, Impact, Daisycon) or any Google Merchant
+  feed, cached on the PC and searched locally (`PRODUCT_FEED_URLS`).
+- Unified filters and budget logic: a single filter sheet (occasion, style, pieces, colours, season, budget,
   My wardrobe on/off, New clothes from the internet on/off) and visual look cards.
 - Looks mix owned clothes (0 €) with real shop products (price + shipping) or, without a shop connection, pieces to
   find with shop searches inside the remaining budget. Clear Yours / New / To find tags, item prices, total.

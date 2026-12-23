@@ -3,7 +3,13 @@ import { useMemo } from 'react';
 import { create } from 'zustand';
 
 import type { SavedExtra, SavedOutfit, SaveOutfitInput } from '@/database/repositories/outfitRepository';
-import { useDiscoverFilters, type DiscoverFilters } from '@/features/discover/filters';
+import {
+  useDiscoverFilters,
+  wardrobeFilters,
+  type DiscoverFilters,
+  type Gender,
+  type StylistTab,
+} from '@/features/discover/filters';
 import {
   generateLooks,
   IDEA_CATEGORIES,
@@ -14,6 +20,7 @@ import {
   type Pool,
 } from '@/features/discover/generate';
 import { classifyProduct, type ClassifiedProduct } from '@/features/discover/products';
+import { sampleCatalog } from '@/features/discover/sampleCatalog';
 import { useProfile } from '@/features/profile/useProfile';
 import { genderFrom, searchQuery } from '@/features/shopping/query';
 import { useOutfitFeedback, useRecommendationContext } from '@/features/stylist/useStylist';
@@ -27,11 +34,11 @@ import { useProcessingConfig } from '@/services/processing/settingsStore';
 /** Where online pieces come from right now. */
 export type WebState =
   | { kind: 'off' }
-  | { kind: 'ideas'; why: 'not-paired' | 'no-provider' | 'pc-offline' | 'search-failed'; message?: string }
+  | { kind: 'sample'; why: 'not-paired' | 'no-provider' | 'pc-offline' | 'search-failed'; message?: string }
   | { kind: 'loading' }
   | { kind: 'live'; providers: string[] };
 
-/** Is a shop provider (eBay / Tradedoubler) configured on the paired PC? */
+/** Is a shop provider (product feeds / eBay / Tradedoubler) configured on the paired PC? */
 export function useShopStatus() {
   const config = useProcessingConfig();
   const status = useQuery({
@@ -48,7 +55,7 @@ export function useShopStatus() {
 type Search = { query: string; category: string; color: string | null };
 
 /** The searches for the chosen pieces: one per category of each selected group (and colour, when 1–2 are chosen). */
-export function searchesFor(filters: DiscoverFilters, gender: ReturnType<typeof genderFrom>): Search[] {
+export function searchesFor(filters: DiscoverFilters, gender: Gender | null): Search[] {
   const colors: (string | null)[] = filters.colors.length && filters.colors.length <= 2 ? filters.colors : [null];
   const out: Search[] = [];
   for (const group of filters.groups) {
@@ -59,18 +66,24 @@ export function searchesFor(filters: DiscoverFilters, gender: ReturnType<typeof 
   return out;
 }
 
-function useWebProducts(filters: DiscoverFilters): { products: ClassifiedProduct[] | null; state: WebState } {
-  const { config, status, providers } = useShopStatus();
+/** The filter's clothing preference, else the profile's (only when it names exactly one of men / women). */
+export function useGender(filters: DiscoverFilters | null): Gender | null {
   const { data: profile } = useProfile();
-  const gender = genderFrom(profile?.preferences.clothingPreferences ?? []);
-  const live = filters.useWeb && !!config && providers.length > 0;
-  const searches = useMemo(() => (live ? searchesFor(filters, gender) : []), [live, filters, gender]);
+  return filters?.gender ?? genderFrom(profile?.preferences.clothingPreferences ?? []);
+}
+
+function useWebProducts(filters: DiscoverFilters | null): { products: ClassifiedProduct[] | null; state: WebState } {
+  const { config, status, providers } = useShopStatus();
+  const gender = useGender(filters);
+  const wanted = !!filters?.useWeb;
+  const live = wanted && !!config && providers.length > 0;
+  const searches = useMemo(() => (live && filters ? searchesFor(filters, gender) : []), [live, filters, gender]);
   const results = useQueries({
     queries: searches.map((s) => ({
-      queryKey: ['shop-search', config?.url, s.query, filters.budget],
+      queryKey: ['shop-search', config?.url, s.query, filters?.budget ?? null],
       staleTime: 30 * 60_000,
       retry: 1,
-      queryFn: () => shopSearch(config!, { query: s.query, maxPrice: filters.budget, limit: 20 }),
+      queryFn: () => shopSearch(config!, { query: s.query, maxPrice: filters?.budget ?? null, limit: 20 }),
     })),
   });
   const data = results.map((r) => r.data);
@@ -88,18 +101,20 @@ function useWebProducts(filters: DiscoverFilters): { products: ClassifiedProduct
     // `data` is a new array every render; `dataKey` changes exactly when one of the results does.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, searches, dataKey]);
+  const samples = useMemo(() => sampleCatalog(gender), [gender]);
 
-  if (!filters.useWeb) return { products: null, state: { kind: 'off' } };
-  if (!config) return { products: null, state: { kind: 'ideas', why: 'not-paired' } };
+  if (!wanted) return { products: null, state: { kind: 'off' } };
+  const sample = (why: Extract<WebState, { kind: 'sample' }>['why'], message?: string) => ({
+    products: samples,
+    state: { kind: 'sample' as const, why, message },
+  });
+  if (!config) return sample('not-paired');
   if (status.isLoading) return { products: null, state: { kind: 'loading' } };
-  if (status.isError) return { products: null, state: { kind: 'ideas', why: 'pc-offline' } };
-  if (!providers.length) return { products: null, state: { kind: 'ideas', why: 'no-provider' } };
+  if (status.isError) return sample('pc-offline');
+  if (!providers.length) return sample('no-provider');
   if (results.some((r) => r.isLoading)) return { products: null, state: { kind: 'loading' } };
   if (results.length && results.every((r) => r.isError)) {
-    return {
-      products: null,
-      state: { kind: 'ideas', why: 'search-failed', message: (results[0].error as Error | null)?.message },
-    };
+    return sample('search-failed', (results[0].error as Error | null)?.message);
   }
   return { products, state: { kind: 'live', providers } };
 }
@@ -140,10 +155,15 @@ export function useEngines() {
   );
 }
 
-/** One filter set → outfits from the closet, the web, or both. */
-export function useDiscover(limit = 8) {
-  const filters = useDiscoverFilters((s) => s.filters);
-  const shown = useDiscoverFilters((s) => s.shown);
+/**
+ * Looks for one stylist tab. "wardrobe": only owned clothes, filters apply at once. "explore": the filters applied
+ * with "Generate outfits" (null before the first time), real products or the labelled sample catalogue.
+ */
+export function useDiscover(mode: StylistTab, limit = 8) {
+  const wardrobe = useDiscoverFilters((s) => s.wardrobe);
+  const applied = useDiscoverFilters((s) => s.applied);
+  const shown = useDiscoverFilters((s) => (mode === 'wardrobe' ? s.wardrobeShown : s.shown));
+  const filters = useMemo(() => (mode === 'wardrobe' ? wardrobeFilters(wardrobe) : applied), [mode, wardrobe, applied]);
   const baseContext = useRecommendationContext();
   const closet = useWardrobeItems();
   const { engine, quick } = useEngines();
@@ -151,7 +171,7 @@ export function useDiscover(limit = 8) {
   const waiting = closet.isLoading || web.state.kind === 'loading';
   const result = useMemo(
     () =>
-      waiting
+      waiting || !filters
         ? null
         : generateLooks({
             closet: closet.data ?? [],

@@ -1,4 +1,13 @@
-import { activeFilterCount, DEFAULT_FILTERS, type DiscoverFilters } from '@/features/discover/filters';
+import {
+  activeFilterCount,
+  DEFAULT_FILTERS,
+  styleAround,
+  useDiscoverFilters,
+  wardrobeFilters,
+  type DiscoverFilters,
+} from '@/features/discover/filters';
+import { isSample, sampleCatalog } from '@/features/discover/sampleCatalog';
+import { boardLayout } from '@/features/stylist/components/OutfitComposition';
 import { generateLooks, MIN_IDEA_PRICE, replaceOptions } from '@/features/discover/generate';
 import { classifyProduct, type ClassifiedProduct } from '@/features/discover/products';
 import type { StylistItem } from '@/ml/recommendations/types';
@@ -222,5 +231,109 @@ describe('unified outfit generation', () => {
   it('counts changed filters', () => {
     expect(activeFilterCount(DEFAULT_FILTERS)).toBe(0);
     expect(activeFilterCount({ ...DEFAULT_FILTERS, budget: 10, colors: ['red'] })).toBe(2);
+  });
+});
+
+describe('two stylist tabs', () => {
+  beforeEach(() => useDiscoverFilters.setState(useDiscoverFilters.getInitialState(), true));
+
+  it('wardrobe filters use only owned clothes, all categories, no budget', () => {
+    const f = wardrobeFilters({ occasion: 'work', season: null, style: null, anchorItemId: null });
+    expect(f).toMatchObject({ useWardrobe: true, useWeb: false, budget: null, occasion: 'work' });
+    const { looks } = generateLooks({ closet, products, filters: f, context: ctx });
+    expect(looks.length).toBeGreaterThan(0);
+    for (const l of looks) expect(l.pieces.every((p) => p.source.kind === 'owned')).toBe(true);
+  });
+
+  it('explore applies filters only when generating', () => {
+    const s = useDiscoverFilters.getState();
+    expect(s.applied).toBeNull();
+    s.setFilters({ budget: 10 });
+    expect(useDiscoverFilters.getState().applied).toBeNull();
+    useDiscoverFilters.getState().generate();
+    expect(useDiscoverFilters.getState().applied?.budget).toBe(10);
+    useDiscoverFilters.getState().setFilters({ budget: 20 });
+    expect(useDiscoverFilters.getState().applied?.budget).toBe(10);
+  });
+
+  it('"Style this item" opens the wardrobe tab around the item', () => {
+    useDiscoverFilters.getState().setTab('explore');
+    styleAround('beige-chinos');
+    const s = useDiscoverFilters.getState();
+    expect(s.tab).toBe('wardrobe');
+    expect(s.wardrobe.anchorItemId).toBe('beige-chinos');
+  });
+
+  it('counts the gender filter as changed', () => {
+    expect(activeFilterCount({ ...DEFAULT_FILTERS, gender: 'women' })).toBe(1);
+  });
+});
+
+describe('sample catalogue', () => {
+  it('is labelled sample, has no link or photo, and filters by gender', () => {
+    const all = sampleCatalog(null);
+    expect(all.every((c) => isSample(c.product) && !c.product.url && c.product.image === null)).toBe(true);
+    const men = sampleCatalog('men');
+    expect(men.length).toBeLessThan(all.length);
+    expect(men.some((c) => c.category === 'dress')).toBe(false);
+  });
+
+  it('builds looks within a 10 € budget, mixing with the closet', () => {
+    const { looks } = generateLooks({
+      closet,
+      products: sampleCatalog(null),
+      filters: filters({ budget: 10 }),
+      context: ctx,
+    });
+    expect(looks.length).toBeGreaterThan(0);
+    for (const l of looks) expect(l.cost.total).toBeLessThanOrEqual(10);
+    expect(looks.some((l) => l.kind === 'mixed')).toBe(true);
+  });
+
+  it('web-only looks are made of sample pieces and stay within budget', () => {
+    const { looks } = generateLooks({
+      closet,
+      products: sampleCatalog('women'),
+      filters: filters({ budget: 100, useWardrobe: false }),
+      context: ctx,
+    });
+    expect(looks.length).toBeGreaterThan(1);
+    for (const l of looks) {
+      expect(l.kind).toBe('new');
+      expect(l.cost.total).toBeLessThanOrEqual(100);
+    }
+  });
+});
+
+describe('lookbook board', () => {
+  const piece = (role: string) => ({ role, item: { id: role } }) as never;
+  const inside = (t: ReturnType<typeof boardLayout>[number]) =>
+    t.left >= 0 && t.top >= 0 && t.left + t.width <= 100.001 && t.top + t.height <= 100.001;
+  const overlap = (a: ReturnType<typeof boardLayout>[number], b: ReturnType<typeof boardLayout>[number]) =>
+    a.left < b.left + b.width && b.left < a.left + a.width && a.top < b.top + b.height && b.top < a.top + a.height;
+
+  it.each([
+    [['top', 'bottom']],
+    [['top', 'bottom', 'shoes']],
+    [['outerwear', 'top', 'bottom', 'shoes']],
+    [['dress', 'shoes', 'accessory']],
+    [['top', 'bottom', 'shoes', 'outerwear', 'accessory']],
+    [['shoes', 'accessory', 'outerwear', 'top']],
+  ])('places %j in tiles that fit and never overlap', (roles) => {
+    const tiles = boardLayout(roles.map(piece));
+    expect(tiles).toHaveLength(roles.length);
+    for (const t of tiles) expect(inside(t)).toBe(true);
+    for (let i = 0; i < tiles.length; i++) {
+      for (let j = i + 1; j < tiles.length; j++) expect(overlap(tiles[i], tiles[j])).toBe(false);
+    }
+  });
+
+  it('puts body pieces in the wide column, head to toe', () => {
+    const tiles = boardLayout(['shoes', 'bottom', 'top'].map(piece));
+    const top = tiles.find((t) => t.piece.role === 'top')!;
+    const bottom = tiles.find((t) => t.piece.role === 'bottom')!;
+    const shoes = tiles.find((t) => t.piece.role === 'shoes')!;
+    expect(top.top).toBeLessThan(bottom.top);
+    expect(top.width).toBeGreaterThan(shoes.width);
   });
 });

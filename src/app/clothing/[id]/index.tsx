@@ -11,7 +11,7 @@ import { IconButton } from '@/components/IconButton';
 import { ListRow, ListSection } from '@/components/ListRow';
 import { TextLink } from '@/components/TextLink';
 import { labelFor } from '@/features/profile/preferences';
-import { useDiscoverFilters } from '@/features/discover/filters';
+import { styleAround } from '@/features/discover/filters';
 import {
   CATEGORY_GROUPS,
   ITEM_FITS,
@@ -217,7 +217,7 @@ export default function ClothingDetail() {
             label="Style this item"
             variant="secondary"
             onPress={() => {
-              useDiscoverFilters.getState().setFilters({ anchorItemId: item.id });
+              styleAround(item.id);
               router.navigate('/stylist');
             }}
           />

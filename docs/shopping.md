@@ -1,11 +1,24 @@
-# AI Stylist: one filter panel, looks from your closet and the web
+# AI Stylist: My wardrobe and Explore fashion
 
-The AI Stylist is a single experience: set filters once, get visual looks made of
+The AI Stylist has two tabs:
+
+- **My wardrobe**: outfits made only from owned clothes. Occasion, season and style chips apply at once;
+  "Style this item" on a closet item builds every look around it. Regenerate, replace, like, save.
+- **Explore fashion**: a filter panel (clothing All/Women/Men, maximum to spend, include wardrobe items, include
+  new online products, plus occasion/style/pieces/colours/season in a sheet). Looks appear after **Generate
+  outfits**.
+
+Looks are shown as a lookbook board (`boardLayout` in `OutfitComposition.tsx`): body pieces in a wide column, layer,
+accessory and shoes in a narrow one, each in an identical white tile, so cut-outs and shop photos form one set.
+
+Explore looks are made of
 
 - **Yours**: clothes from your closet (cost 0 €),
 - **New**: real shop products (their real price + shipping), and/or
-- **To find**: when no shop data is connected, a piece to look for (category + colour) with shop searches limited to
-  the budget that is left. Never shown as a product and never given a made-up price.
+- **Sample**: until a real source is connected, a clearly labelled sample catalogue
+  (`src/features/discover/sampleCatalog.ts`): illustrated pieces with example prices, no shop and no link. The
+  screen says "Showing the sample catalogue … not real products", every piece is tagged "Sample", and its detail
+  offers real shop searches up to that price instead of a product page.
 
 Code: `src/features/discover/` (filters, generator, product classification, hooks, components),
 screens `src/app/(tabs)/stylist.tsx`, `src/app/stylist-filters.tsx`, `src/app/look/[id].tsx`, `src/app/shop-setup.tsx`.
@@ -45,6 +58,7 @@ Products come only from the StyleMe server on the PC (keys never in the app):
 
 | Provider | Needs | Status |
 | --- | --- | --- |
+| Product feeds: Awin, Adtraction, CJ, Impact, Daisycon, any Google Merchant feed (`server/styleme_server/feeds.py`) | Free publisher account, approval by each shop, the feed download URL in `PRODUCT_FEED_URLS` | Implemented, parser tested on Awin CSV, gzip and Google XML formats; not tried with a real account |
 | eBay Browse API (EBAY_DE, ships to DE, EUR) | Free developer account, Production keyset in `server/.env` | Implemented, parser tested; not yet tried with real keys |
 | Tradedoubler Products API | Publisher account + site, programme approvals, PRODUCTS token, feed ids | Implemented to the documented format, parser tested; not tried with a real account |
 
@@ -53,3 +67,17 @@ requests, so they are not a reliable source; Zalando, About You, H&M and Amazon 
 
 Saved looks keep a snapshot of each product (price, shipping, image, link, shop, time) in `outfit_extras`
 (migration v4). Shop products are never added to the closet.
+
+## Sources compared
+
+| Source | Images | Price freshness | Germany | Access | Cost |
+| --- | --- | --- | --- | --- | --- |
+| Awin feeds | Shop photos | Daily feed | Many German fashion shops | Publisher sign-up + per-shop approval; feed link from Create-a-Feed | Free |
+| Adtraction feeds | Shop photos | Daily XML | Some DE shops | Publisher sign-up + approval; API v3 | Free |
+| CJ product search | Shop photos | Daily | Some | Publisher, must join advertisers first (403 otherwise) | Free |
+| Impact catalogs | Shop photos | Daily | Some | Partner account, API access enabled | Free |
+| eBay Browse API | Listing photos | Live | eBay.de | Free developer keys | Free |
+| Tradedoubler | Shop photos | Daily | Some | Publisher + site + approvals + token | Free |
+| Public shop JSON (Shopify) | — | — | — | Answers HTTP 429 to automated requests | Not usable |
+
+No source is scraped. All of the networks need the shops' approval, which StyleMe cannot skip.

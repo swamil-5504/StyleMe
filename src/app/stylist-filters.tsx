@@ -1,15 +1,15 @@
 import { router } from 'expo-router';
-import { useState, type ReactNode } from 'react';
-import { Platform, ScrollView, StyleSheet, Switch, TextInput, View } from 'react-native';
+import { type ReactNode } from 'react';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppText } from '@/components/AppText';
 import { Button } from '@/components/Button';
 import { Chip, ChipGroup } from '@/components/Chip';
 import { TextLink } from '@/components/TextLink';
-import { activeFilterCount, BUDGET_OPTIONS, useDiscoverFilters } from '@/features/discover/filters';
+import { BudgetPicker, GenderPicker, SourceSwitches } from '@/features/discover/components/FilterControls';
+import { activeFilterCount, useDiscoverFilters } from '@/features/discover/filters';
 import { AESTHETICS, OCCASIONS, SEASONS } from '@/features/profile/preferences';
-import { euro } from '@/features/shopping/components/ProductCard';
 import { CATEGORY_GROUPS, WARDROBE_COLORS, type CategoryGroupId } from '@/features/wardrobe/catalog';
 import { colors, radius, spacing } from '@/theme/tokens';
 
@@ -29,49 +29,14 @@ function Section({ title, hint, children }: { title: string; hint?: string; chil
   );
 }
 
-function SwitchRow({
-  label,
-  hint,
-  value,
-  onChange,
-}: {
-  label: string;
-  hint: string;
-  value: boolean;
-  onChange: (v: boolean) => void;
-}) {
-  return (
-    <View style={styles.switchRow}>
-      <View style={styles.flex}>
-        <AppText variant="bodyStrong">{label}</AppText>
-        <AppText variant="caption" color="textMuted">
-          {hint}
-        </AppText>
-      </View>
-      <Switch
-        accessibilityLabel={label}
-        value={value}
-        onValueChange={onChange}
-        trackColor={{ true: colors.ink, false: colors.border }}
-        thumbColor={colors.surfaceRaised}
-        {...(Platform.OS === 'web' ? ({ activeThumbColor: colors.surfaceRaised } as object) : {})}
-      />
-    </View>
-  );
-}
-
 const SHOWN_GROUPS: CategoryGroupId[] = ['tops', 'bottoms', 'dresses', 'shoes', 'outerwear', 'accessories'];
 
-/** One filter sheet for every look: owned clothes, new clothes from the web, or both. */
+/** All Explore filters. Changes apply when "Generate outfits" is pressed. */
 export default function StylistFilters() {
   const filters = useDiscoverFilters((s) => s.filters);
   const setFilters = useDiscoverFilters((s) => s.setFilters);
   const reset = useDiscoverFilters((s) => s.reset);
-  const [custom, setCustom] = useState(
-    filters.budget !== null && !(BUDGET_OPTIONS as readonly number[]).includes(filters.budget)
-      ? String(filters.budget)
-      : '',
-  );
+  const generate = useDiscoverFilters((s) => s.generate);
   const toggle = <T,>(list: readonly T[], v: T) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
   const one = (current: string | null, id: string) => (current === id ? null : id);
   const groupLabel = (id: CategoryGroupId) =>
@@ -82,71 +47,19 @@ export default function StylistFilters() {
       <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
         <View style={styles.header}>
           <AppText variant="title">Filters</AppText>
-          {activeFilterCount(filters) > 0 ? (
-            <TextLink
-              label="Reset"
-              onPress={() => {
-                setCustom('');
-                reset();
-              }}
-            />
-          ) : null}
+          {activeFilterCount(filters) > 0 ? <TextLink label="Reset" onPress={reset} /> : null}
         </View>
 
         <View style={styles.switches}>
-          <SwitchRow
-            label="My wardrobe"
-            hint="Use clothes I already own (0 €)"
-            value={filters.useWardrobe}
-            onChange={(useWardrobe) => setFilters({ useWardrobe })}
-          />
-          <View style={styles.divider} />
-          <SwitchRow
-            label="New clothes from the internet"
-            hint="Add pieces from shops that deliver to Germany"
-            value={filters.useWeb}
-            onChange={(useWeb) => setFilters({ useWeb })}
-          />
+          <SourceSwitches />
         </View>
 
+        <Section title="Clothing" hint="For new online products.">
+          <GenderPicker />
+        </Section>
+
         <Section title="Maximum budget" hint="Only new pieces count, shipping included. Your own clothes cost 0 €.">
-          <ChipGroup>
-            <Chip
-              label="No limit"
-              selected={filters.budget === null}
-              onPress={() => {
-                setCustom('');
-                setFilters({ budget: null });
-              }}
-            />
-            {BUDGET_OPTIONS.map((b) => (
-              <Chip
-                key={b}
-                label={euro(b)}
-                selected={filters.budget === b && !custom}
-                onPress={() => {
-                  setCustom('');
-                  setFilters({ budget: b });
-                }}
-              />
-            ))}
-            <View style={[styles.custom, custom ? styles.customActive : null]}>
-              <TextInput
-                value={custom}
-                onChangeText={(t) => {
-                  const clean = t.replace(/[^0-9]/g, '').slice(0, 4);
-                  setCustom(clean);
-                  if (clean) setFilters({ budget: Number(clean) });
-                }}
-                placeholder="Other"
-                placeholderTextColor={colors.textSubtle}
-                keyboardType="number-pad"
-                accessibilityLabel="Other budget in euros"
-                style={styles.customInput}
-              />
-              <AppText variant="caption">€</AppText>
-            </View>
-          </ChipGroup>
+          <BudgetPicker />
         </Section>
 
         <Section title="Occasion">
@@ -216,7 +129,14 @@ export default function StylistFilters() {
         </Section>
       </ScrollView>
       <View style={styles.footer}>
-        <Button label="Show looks" onPress={() => router.back()} />
+        <Button
+          label="Generate outfits"
+          onPress={() => {
+            generate();
+            useDiscoverFilters.getState().setTab('explore');
+            router.back();
+          }}
+        />
       </View>
     </SafeAreaView>
   );
@@ -234,21 +154,5 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     paddingHorizontal: spacing.lg,
   },
-  switchRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, paddingVertical: spacing.md },
-  divider: { height: StyleSheet.hairlineWidth, backgroundColor: colors.border },
-  flex: { flex: 1 },
-  custom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    paddingHorizontal: spacing.md,
-    borderRadius: radius.pill,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
-    backgroundColor: colors.surfaceRaised,
-    minHeight: 36,
-  },
-  customActive: { borderColor: colors.ink, borderWidth: 1 },
-  customInput: { minWidth: 44, paddingVertical: spacing.xs, color: colors.text, fontSize: 13 },
   footer: { paddingHorizontal: spacing.xl, paddingVertical: spacing.md },
 });
