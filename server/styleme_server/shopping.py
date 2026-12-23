@@ -277,13 +277,18 @@ class TradedoublerProvider:
         return [p for p in products if not max_price or p.price <= max_price]
 
 
-def _providers() -> dict:
-    from .feeds import FeedProvider  # local import: feeds builds on this module
-
-    return {"feeds": FeedProvider(), "ebay": EbayProvider(), "tradedoubler": TradedoublerProvider()}
-
-
 _PROVIDERS: dict | None = None
+
+
+def _providers() -> dict:
+    return {"ebay": EbayProvider(), "tradedoubler": TradedoublerProvider()}
+
+
+def register_provider(provider_id: str, provider: object) -> None:
+    global _PROVIDERS
+    if _PROVIDERS is None:
+        _PROVIDERS = _providers()
+    _PROVIDERS[provider_id] = provider
 
 
 def providers() -> dict:
