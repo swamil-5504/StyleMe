@@ -25,7 +25,11 @@ async function request<T>(
     if (controller.signal.aborted) {
       throw new ProcessingError(
         path === '/v1/health' ? 'unreachable' : 'timeout',
-        path === '/v1/health' ? 'No answer from your PC.' : 'Your PC took too long to process the photo.',
+        path === '/v1/health'
+          ? 'No answer from your PC.'
+          : path.startsWith('/v1/shop')
+            ? 'The shop search took too long. Try again.'
+            : 'Your PC took too long to process the photo.',
       );
     }
     console.warn('[processing] request failed', error);
@@ -44,6 +48,13 @@ async function request<T>(
   }
   if (response.ok) return body as T;
   const message = (body as { message?: string } | null)?.message;
+  const code = (body as { error?: string } | null)?.error;
+  if (response.status === 502 && code === 'unreachable') {
+    throw new ProcessingError('unreachable', message ?? 'The processing server is not running on the PC.');
+  }
+  if (response.status === 503 && code === 'not_configured') {
+    throw new ProcessingError('not_configured', message ?? 'Not set up on the PC yet.');
+  }
   if (response.status === 401)
     throw new ProcessingError('unauthorised', 'The pairing code is wrong. Pair again in Settings.');
   if (response.status === 422) throw new ProcessingError('invalid_image', message ?? 'This photo could not be read.');
@@ -74,5 +85,50 @@ export function processPhoto(
       }),
     },
     config.quality === 'quality' ? 180_000 : 90_000,
+  );
+}
+
+/** A real product returned by a shop API through the PC server (never invented by StyleMe). */
+export type ShopProduct = {
+  id: string;
+  title: string;
+  price: number;
+  currency: 'EUR';
+  /** null = the shop did not state shipping. */
+  shipping: number | null;
+  /** price + shipping, null when shipping is unknown. */
+  total: number | null;
+  image: string | null;
+  url: string;
+  seller: string | null;
+  condition: string | null;
+  source: string;
+  fetched_at: string;
+  /** The shop's own category names, brand, colour and stock text (optional; providers differ). */
+  categories?: string[];
+  brand?: string | null;
+  color?: string | null;
+  availability?: string | null;
+};
+
+export type ShopStatus = { providers: { id: string; name: string; configured: boolean }[] };
+
+export function shopStatus(config: Pick<ProcessingConfig, 'url' | 'token'>): Promise<ShopStatus> {
+  return request<ShopStatus>(config, '/v1/shop/status', { method: 'GET' }, 8000);
+}
+
+export function shopSearch(
+  config: Pick<ProcessingConfig, 'url' | 'token'>,
+  search: { query: string; maxPrice: number | null; limit?: number; condition?: 'new' | 'used' | null },
+): Promise<{ products: ShopProduct[] }> {
+  return request<{ products: ShopProduct[] }>(
+    config,
+    '/v1/shop/search',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ provider: 'all', limit: 30, ...search }),
+    },
+    30000,
   );
 }

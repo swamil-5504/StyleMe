@@ -241,3 +241,178 @@ describe('migration from v1 keeps existing data', () => {
     expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(['clothing_items', 'processing_jobs']));
   });
 });
+
+describe('outfitRepository', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { createWardrobeRepository } = require('@/database/repositories/wardrobeRepository');
+  const { createOutfitRepository } = require('@/database/repositories/outfitRepository');
+  const { validateDraft, EMPTY_DRAFT } = require('@/features/wardrobe/model');
+  const { DeterministicEngine } = require('@/ml/recommendations/engine');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  const draft = (category: string, primaryColor: string) => {
+    const r = validateDraft({ ...EMPTY_DRAFT, category, primaryColor });
+    if (!r.ok) throw new Error('invalid draft');
+    return r.value;
+  };
+  const images = (id: string) => ({ originalPath: `wardrobe/${id}/o.jpg`, thumbnailPath: null, width: 1, height: 1 });
+
+  async function setup() {
+    const db = await freshDb();
+    const profiles = createProfileRepository(db);
+    await profiles.ensureUser({ id: 'u1', email: null, isGuest: true });
+    await profiles.ensureUser({ id: 'u2', email: null, isGuest: true });
+    const wardrobe = createWardrobeRepository(db);
+    for (const [id, cat, color] of [
+      ['top', 'shirt', 'navy'],
+      ['bottom', 'trousers', 'beige'],
+      ['shoes', 'sneakers', 'white'],
+    ]) {
+      await wardrobe.createItem('u1', id, draft(cat, color), images(id), `job-${id}`);
+    }
+    const items = await wardrobe.listItems('u1');
+    const [rec] = new DeterministicEngine().recommend(items, { occasion: null, season: null });
+    return { db, wardrobe, outfits: createOutfitRepository(db), rec };
+  }
+
+  it('saves a mixed outfit: owned items plus a shop product snapshot and an idea', async () => {
+    const { outfits, rec, wardrobe } = await setup();
+    const top = rec.pieces.find((p: { role: string }) => p.role === 'top');
+    const product = { ...top.item, id: 'shop:ebay:1', name: 'Hemd weiß' };
+    const idea = { ...rec.pieces.find((p: { role: string }) => p.role === 'shoes').item, id: 'idea:sneakers:white' };
+    const pieces = rec.pieces.map((p: { role: string; item: { id: string } }) =>
+      p.role === 'top' ? { ...p, item: product } : p.role === 'shoes' ? { ...p, item: idea } : p,
+    );
+    const mixed = {
+      ...rec,
+      pieces,
+      signature: pieces
+        .map((p: { item: { id: string } }) => p.item.id)
+        .sort()
+        .join('+'),
+    };
+    const extra = (pieceId: string, kind: 'product' | 'idea') => ({
+      pieceId,
+      kind,
+      title: kind === 'product' ? 'Hemd weiß' : 'White sneakers',
+      category: kind === 'product' ? 'shirt' : 'sneakers',
+      color: 'white',
+      price: kind === 'product' ? 7.5 : null,
+      shipping: kind === 'product' ? 2 : null,
+      currency: kind === 'product' ? 'EUR' : null,
+      imageUrl: kind === 'product' ? 'https://i.ebayimg.com/1.jpg' : null,
+      productUrl: kind === 'product' ? 'https://www.ebay.de/itm/1' : null,
+      store: kind === 'product' ? 'eBay' : null,
+      fetchedAt: kind === 'product' ? '2026-12-23T10:00:00Z' : null,
+      maxPrice: kind === 'idea' ? 10 : null,
+    });
+    await outfits.saveOutfit('u1', {
+      id: 'm1',
+      recommendation: mixed,
+      occasion: null,
+      season: null,
+      pieceIds: ['a', 'b', 'c'],
+      extras: [extra('shop:ebay:1', 'product'), extra('idea:sneakers:white', 'idea')],
+    });
+    const [saved] = await outfits.listOutfits('u1');
+    expect(saved.items.map((i: { clothingItemId: string }) => i.clothingItemId)).toEqual(['bottom']);
+    expect(saved.extras.map((e: { kind: string; role: string }) => `${e.kind}:${e.role}`)).toEqual([
+      'product:top',
+      'idea:shoes',
+    ]);
+    expect(saved.extras[0]).toMatchObject({ price: 7.5, shipping: 2, productUrl: 'https://www.ebay.de/itm/1' });
+    // Shop products are never added to the closet.
+    expect((await wardrobe.listItems('u1')).map((i: { id: string }) => i.id).sort()).toEqual([
+      'bottom',
+      'shoes',
+      'top',
+    ]);
+    // A piece that is neither owned nor described as an extra is refused.
+    await expect(
+      outfits.saveOutfit('u1', {
+        id: 'm2',
+        recommendation: { ...mixed, signature: 'other' },
+        occasion: null,
+        season: null,
+        pieceIds: ['x', 'y', 'z'],
+        extras: [],
+      }),
+    ).rejects.toThrow('only contain items from your closet');
+    // Deleting the outfit removes its extras.
+    await outfits.deleteOutfit('u1', 'm1');
+    expect(await outfits.listOutfits('u1')).toEqual([]);
+  });
+
+  it('saves a recommendation with its scores and items, once per combination', async () => {
+    const { outfits, rec } = await setup();
+    const id = await outfits.saveOutfit('u1', {
+      id: 'o1',
+      recommendation: rec,
+      occasion: 'work',
+      season: null,
+      pieceIds: ['p1', 'p2', 'p3'],
+    });
+    expect(id).toBe('o1');
+    const again = await outfits.saveOutfit('u1', {
+      id: 'o2',
+      recommendation: rec,
+      occasion: null,
+      season: null,
+      pieceIds: ['p4', 'p5', 'p6'],
+    });
+    expect(again).toBe('o1');
+    const [saved] = await outfits.listOutfits('u1');
+    expect(saved.overallScore).toBe(rec.scores.overall);
+    expect(saved.items.map((i: { role: string }) => i.role)).toEqual(['top', 'bottom', 'shoes']);
+    await outfits.setFavorite('u1', 'o1', true);
+    expect((await outfits.getOutfit('u1', 'o1')).isFavorite).toBe(true);
+  });
+
+  it('refuses outfits with items the user does not own', async () => {
+    const { outfits, rec } = await setup();
+    await expect(
+      outfits.saveOutfit('u2', {
+        id: 'o1',
+        recommendation: rec,
+        occasion: null,
+        season: null,
+        pieceIds: ['a', 'b', 'c'],
+      }),
+    ).rejects.toThrow(/your closet/);
+  });
+
+  it('removes saved outfits when one of their items is deleted', async () => {
+    const { db, wardrobe, outfits, rec } = await setup();
+    await outfits.saveOutfit('u1', {
+      id: 'o1',
+      recommendation: rec,
+      occasion: null,
+      season: null,
+      pieceIds: ['p1', 'p2', 'p3'],
+    });
+    await wardrobe.deleteItems('u1', ['bottom']);
+    expect(await outfits.listOutfits('u1')).toEqual([]);
+    const dangling = await db.getFirstAsync(
+      'SELECT COUNT(*) AS n FROM outfit_items oi LEFT JOIN clothing_items c ON c.id = oi.clothing_item_id WHERE c.id IS NULL',
+    );
+    expect(dangling).toEqual({ n: 0 });
+  });
+
+  it('records feedback in the shape the engine learns from', async () => {
+    const { outfits, rec } = await setup();
+    const itemIds = rec.pieces.map((p: { item: { id: string } }) => p.item.id);
+    await outfits.addFeedback('u1', { id: 'f1', signature: rec.signature, itemIds, type: 'like' });
+    await outfits.addFeedback('u1', {
+      id: 'f2',
+      signature: rec.signature,
+      itemIds,
+      type: 'dislike',
+      context: { occasion: 'work' },
+    });
+    expect(await outfits.listFeedback('u1')).toEqual([
+      { signature: rec.signature, itemIds, type: 'like' },
+      { signature: rec.signature, itemIds, type: 'dislike' },
+    ]);
+    expect(await outfits.listFeedback('u2')).toEqual([]);
+  });
+});

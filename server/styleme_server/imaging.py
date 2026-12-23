@@ -43,7 +43,7 @@ def load_image(data: bytes) -> np.ndarray:
 
 
 def guided_filter(guide: np.ndarray, src: np.ndarray, radius: int, eps: float) -> np.ndarray:
-    """Edge-aware smoothing of `src` (float mask) following the edges of the grey `guide` (He et al., 2010)."""
+    """Edge-aware smoothing of `src` (float mask) following the edges of a grey `guide` (He et al., 2010)."""
     ksize = (2 * radius + 1, 2 * radius + 1)
     mean = lambda x: cv2.blur(x, ksize)  # noqa: E731
     mean_i, mean_p = mean(guide), mean(src)
@@ -52,6 +52,54 @@ def guided_filter(guide: np.ndarray, src: np.ndarray, radius: int, eps: float) -
     a = cov_ip / (var_i + eps)
     b = mean_p - a * mean_i
     return mean(a) * guide + mean(b)
+
+
+def guided_filter_color(guide: np.ndarray, src: np.ndarray, radius: int, eps: float, work: int = 640) -> np.ndarray:
+    """Colour guided filter (He et al., 2010, section 3.5): the mask follows edges in any colour channel, so a red
+    garment against green leaves of the same brightness still gets a clean edge. `guide` is float RGB in 0..1.
+
+    Uses the "fast guided filter" (He & Sun, 2015): the linear coefficients are computed at a working resolution of
+    at most `work` px and upsampled, then applied to the full-resolution guide, so detail is kept but the cost is
+    independent of the photo size."""
+    h, w = src.shape
+    f = max(1.0, max(h, w) / work)
+    if f > 1:
+        size = (max(1, round(w / f)), max(1, round(h / f)))
+        g_small = cv2.resize(guide, size, interpolation=cv2.INTER_AREA)
+        p_small = cv2.resize(src, size, interpolation=cv2.INTER_AREA)
+        r = max(1, round(radius / f))
+    else:
+        g_small, p_small, r = guide, src, radius
+    ksize = (2 * r + 1, 2 * r + 1)
+    mean = lambda x: cv2.blur(x, ksize)  # noqa: E731
+    i = [np.ascontiguousarray(g_small[..., c]) for c in range(3)]
+    mi = [mean(c) for c in i]
+    mp = mean(p_small)
+    cov = np.stack([mean(i[c] * p_small) - mi[c] * mp for c in range(3)], axis=-1)[..., None]
+    var = {}
+    for a in range(3):
+        for b in range(a, 3):
+            var[a, b] = mean(i[a] * i[b]) - mi[a] * mi[b] + (eps if a == b else 0.0)
+    sigma = np.stack([np.stack([var[min(a, b), max(a, b)] for b in range(3)], axis=-1) for a in range(3)], axis=-2)
+    a_coef = np.linalg.solve(sigma, cov)[..., 0]
+    b_coef = mp - sum(a_coef[..., c] * mi[c] for c in range(3))
+    mean_a = [mean(np.ascontiguousarray(a_coef[..., c])) for c in range(3)]
+    mean_b = mean(b_coef.astype(np.float32))
+    if f > 1:
+        mean_a = [cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR) for m in mean_a]
+        mean_b = cv2.resize(mean_b, (w, h), interpolation=cv2.INTER_LINEAR)
+    return sum(mean_a[c] * guide[..., c] for c in range(3)) + mean_b
+
+
+def smooth_contour(binary: np.ndarray, sigma: float) -> np.ndarray:
+    """Removes stair-steps and 1-2 px notches from a mask outline without moving real edges: blur the signed
+    distance to the edge and take its zero level again."""
+    if sigma <= 0:
+        return binary
+    inside = cv2.distanceTransform(binary.astype(np.uint8), cv2.DIST_L2, 5)
+    outside = cv2.distanceTransform((1 - binary).astype(np.uint8), cv2.DIST_L2, 5)
+    sdf = cv2.GaussianBlur(inside - outside, (0, 0), sigma)
+    return (sdf > 0).astype(np.uint8)
 
 
 def keep_main_components(binary: np.ndarray, min_share: float = 0.08) -> np.ndarray:
@@ -109,31 +157,48 @@ def refine_alpha(
 ) -> np.ndarray:
     """Turns a soft probability map into a clean alpha matte.
 
-    1. Binary core at 0.5, drop small disconnected specks, fill pinholes.
-    2. Guided filter against the photo so the edge follows real fabric edges (sleeves, collars) instead of the
-       model's lower-resolution boundary.
-    3. Clamp near-0/near-1 values so flat areas are fully opaque/transparent.
+    1. Binary core at 0.5, drop small disconnected specks, fill pinholes, optionally trim hanger hooks.
+    2. Smooth the core's outline (signed-distance blur) so model stair-steps and notches disappear.
+    3. Colour guided filter against the photo so the edge follows the real fabric edge (sleeves, collars), even
+       where garment and background have the same brightness.
+    4. Smoothstep the result: flat areas fully opaque/transparent, a narrow anti-aliased edge.
+    All of this runs on the garment's bounding box only.
     """
+    h, w = prob.shape
     core = keep_main_components(prob > 0.5, min_share)
     if core.sum() == 0:
         return np.zeros(prob.shape, np.float32)
     core = fill_small_holes(core)
     if trim_thin:
         core = remove_thin_protrusions(core)
-    # Only allow soft edges close to the kept regions.
+    core = smooth_contour(core, sigma=max(1.0, max(h, w) / 900))
+
     k = 9 if edge_scale <= 1 else 15
-    band = cv2.dilate(core, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
-    soft = np.where(band > 0, prob, 0).astype(np.float32)
+    radius = max(2, round(max(h, w) / 512 * edge_scale))
+    ys, xs = np.where(core > 0)
+    pad = k + 2 * radius + 4
+    y0, y1 = max(0, ys.min() - pad), min(h, ys.max() + 1 + pad)
+    x0, x1 = max(0, xs.min() - pad), min(w, xs.max() + 1 + pad)
+    core_c = core[y0:y1, x0:x1]
+    prob_c = prob[y0:y1, x0:x1].astype(np.float32)
+
+    # Only allow soft edges close to the kept regions.
+    band = cv2.dilate(core_c, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k, k)))
+    soft = np.where(band > 0, prob_c, 0).astype(np.float32)
     if trim_thin:  # removed protrusions must not come back through the soft edge band
-        soft = np.where(cv2.dilate(core, np.ones((5, 5), np.uint8)) > 0, soft, 0)
-    soft = np.maximum(soft, core.astype(np.float32) * 0.98)  # the core stays solid
-    grey = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255.0
-    radius = max(2, round(max(rgb.shape[:2]) / 512 * edge_scale))
-    alpha = guided_filter(grey, soft, radius, 1e-3)
-    alpha = np.clip(alpha, 0, 1) * (band > 0)
-    alpha[alpha < 0.04] = 0
-    alpha[alpha > 0.96] = 1
-    return alpha.astype(np.float32)
+        soft = np.where(cv2.dilate(core_c, np.ones((5, 5), np.uint8)) > 0, soft, 0)
+    soft = np.maximum(soft, core_c.astype(np.float32) * 0.98)  # the core stays solid
+
+    guide = rgb[y0:y1, x0:x1].astype(np.float32) / 255.0
+    alpha_c = guided_filter_color(guide, soft, radius, 2e-3)
+    alpha_c = np.clip(alpha_c, 0, 1) * (band > 0)
+    # Smoothstep between 0.08 and 0.92: removes faint haze and solidifies the inside, keeps a short ramp.
+    t = np.clip((alpha_c - 0.08) / 0.84, 0, 1)
+    alpha_c = t * t * (3 - 2 * t)
+
+    alpha = np.zeros((h, w), np.float32)
+    alpha[y0:y1, x0:x1] = alpha_c
+    return alpha
 
 
 def touches_border(alpha: np.ndarray, margin: int = 3) -> bool:

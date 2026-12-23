@@ -19,6 +19,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from . import shopping
 from . import __version__, imaging, models
 from .labels import PROMPTS
 from .ml import GarmentParser, Segmenter, Tagger
@@ -140,9 +141,14 @@ def make_handler(state: State):
             self._cors()
             self.end_headers()
 
-        def do_GET(self):  # noqa: N802
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path == "/v1/shop/status":
+                if self._authorised():
+                    self._json(HTTPStatus.OK, {"providers": shopping.status()})
+                return
             if self.path != "/v1/health":
-                return self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
+                return
             if not self._authorised():
                 return
             self._json(
@@ -156,7 +162,33 @@ def make_handler(state: State):
                 },
             )
 
+        def _shop_search(self):
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 10_000:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "bad_request", "message": "Invalid search."})
+            try:
+                req = json.loads(self.rfile.read(length))
+                query = str(req.get("query", "")).strip()
+                max_price = float(req["maxPrice"]) if req.get("maxPrice") else None
+                limit = int(req.get("limit", 30))
+                condition = req.get("condition")
+            except (ValueError, TypeError, KeyError):
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "bad_request", "message": "Invalid search."})
+            if not query:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": "bad_request", "message": "Enter what to search for."})
+            log(f"<- {self.address_string()} POST /v1/shop/search ({len(query)} chars, max {max_price})")
+            try:
+                products = shopping.search(str(req.get("provider", "ebay")), query, max_price, limit, condition)
+            except shopping.ShopError as e:
+                status = HTTPStatus.SERVICE_UNAVAILABLE if e.code == "not_configured" else HTTPStatus.BAD_GATEWAY
+                return self._json(status, {"error": e.code, "message": str(e)})
+            return self._json(HTTPStatus.OK, {"products": products})
+
         def do_POST(self):  # noqa: N802
+            if self.path == "/v1/shop/search":
+                if self._authorised():
+                    self._shop_search()
+                return
             if self.path != "/v1/process":
                 return self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})
             if not self._authorised():
@@ -240,6 +272,7 @@ def main() -> None:
                         help="default background model: fast = IS-Net (~1 s), quality = BiRefNet (~10 s on CPU)")
     parser.add_argument("--new-code", action="store_true", help="generate a new pairing code")
     args = parser.parse_args()
+    shopping.load_env()
     token = load_token(reset=args.new_code)
     state = State(token, args.quality)
     threading.Thread(target=state.load, daemon=True).start()

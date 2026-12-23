@@ -17,7 +17,9 @@ app keeps in the iOS Keychain / Android Keystore.
 1. **Ingest** (`imaging.load_image`): decode, apply EXIF orientation, cap at 2048 px, reject corrupt input.
    The app has already re-encoded HEIC to JPEG.
 2. **Person check** (`ml.GarmentParser`, SegFormer-B2 ATR labels): if hair/face/arms/legs cover ≥ 1 % of the photo
-   it is treated as a photo of someone wearing an outfit, whatever mode was chosen.
+   it is treated as a photo of someone wearing an outfit, whatever mode was chosen. For those photos a second,
+   detailed pass runs on a crop around the person, keeping the aspect ratio, at up to 1024 px / 0.6 MP. Logits are
+   upsampled before the softmax so label boundaries stay sharp.
 3. **Background matte** (`ml.Segmenter`): IS-Net (fast) or BiRefNet (quality) salient-object segmentation.
 4. **Garments**
    - Worn: per group (top, bottom, dress, shoes, hat, bag, scarf) take the parser's probabilities, sharpen them,
@@ -26,9 +28,17 @@ app keeps in the iOS Keychain / Android Keystore.
    - Flat lay ("Outfit or several" mode, no person): the matte is split into separate pieces; two similar,
      side-by-side pieces (a pair of shoes) stay together.
    - Single: one garment.
-5. **Refine** (`imaging.refine_alpha`): keep main regions (drops specks, keeps the second shoe), fill pinholes but not
-   real openings, trim thin protrusions such as hanger hooks, guided filter so edges follow the fabric,
-   colour decontamination of edge pixels.
+5. **Refine** (`imaging.refine_alpha`, on the garment's bounding box only):
+   - keep main regions (drops specks, keeps the second shoe), fill pinholes but not real openings, trim thin
+     protrusions such as hanger hooks
+   - smooth the outline with a signed-distance blur (removes stair-steps without changing the area)
+   - **colour** guided filter (fast variant: coefficients at ≤ 640 px, applied at full resolution), so edges follow the
+     fabric even where garment and background have the same brightness
+   - smoothstep edge
+   - worn garments: skin labels (face, arms, legs) are subtracted, so hands resting on a garment are removed
+   - close-ups: when the parser sees a garment over ≥ 30 % of the photo but the salient matte covers < 40 % of it
+     (e.g. it kept only a label), the garment region is used instead
+   - colour decontamination of edge pixels
 6. **Straighten** (`imaging.estimate_straightening`): search −20°…20° for the rotation that makes the silhouette most
    mirror-symmetric; apply only if symmetry ≥ 0.80 and improves by ≥ 0.03. Perspective is never warped: it cannot be
    estimated reliably from one garment mask, and warping would distort the garment.

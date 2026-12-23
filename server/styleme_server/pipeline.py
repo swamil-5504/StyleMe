@@ -10,7 +10,7 @@ import numpy as np
 
 from . import imaging
 from .labels import CATEGORY_GROUP, PARSER_GROUP_TO_CATEGORY_GROUPS
-from .ml import GARMENT_GROUPS, PERSON_LABELS, GarmentParser, Segmenter, Tagger
+from .ml import GARMENT_GROUPS, PERSON_LABELS, SKIN_LABELS, GarmentParser, Segmenter, Tagger
 
 # Minimum share of the photo a parsed garment must cover to become an item.
 MIN_AREA = {"top": 0.01, "bottom": 0.01, "dress": 0.015, "shoes": 0.0015, "hat": 0.003, "bag": 0.004, "scarf": 0.003}
@@ -106,6 +106,21 @@ def _reconcile_upper_body(probs: np.ndarray, labels: np.ndarray) -> tuple[np.nda
     return probs, labels
 
 
+def _closeup_aware(matte: np.ndarray, probs: np.ndarray) -> np.ndarray:
+    """Close-ups: when a garment fills most of the frame, a salient-object model tends to keep only a detail (a
+    label, a print). If the garment parser sees fabric over most of the photo and the matte covers little of it,
+    the parser's garment region is used instead."""
+    garment_ids = sorted({i for ids in GARMENT_GROUPS.values() for i in ids})
+    garment = probs[garment_ids].sum(axis=0)
+    region = garment > 0.5
+    if region.mean() < 0.3:
+        return matte
+    covered = float((matte[region] > 0.5).mean())
+    if covered >= 0.4:
+        return matte
+    return np.maximum(matte, np.clip((garment - 0.3) / 0.4, 0, 1)).astype(np.float32)
+
+
 class Pipeline:
     def __init__(self, tagger: Tagger, parser: GarmentParser, segmenters: dict[str, Segmenter]):
         self.tagger = tagger
@@ -154,19 +169,20 @@ class Pipeline:
         if person:
             used = "worn"
             probs, labels = _reconcile_upper_body(probs, labels)
+            # Skin (hands on hips, arms over a top) is never part of a garment.
+            skin = np.clip((probs[list(SKIN_LABELS)].sum(axis=0) - 0.35) / 0.3, 0, 1)
             for group, ids in GARMENT_GROUPS.items():
                 hit = np.isin(labels, ids)
                 if hit.mean() < MIN_AREA[group]:
                     continue
                 prob = probs[list(ids)].sum(axis=0)
-                prob = np.clip((prob - 0.3) / 0.4, 0, 1)  # sharpen the parser's coarse boundary
-                # The background matte has far finer edges; use it for the garment's outer outline when it
-                # agrees with the parser (it normally covers the whole person).
+                prob = np.clip((prob - 0.3) / 0.4, 0, 1)  # sharpen the parser's boundary
+                # The background matte has finer outer edges; use it for the garment's outline when it agrees
+                # with the parser (it normally covers the whole person).
                 if (matte[hit] > 0.5).mean() >= 0.7:
                     prob = prob * np.clip(matte * 1.25, 0, 1)
+                prob = prob * (1 - skin)
                 alpha = imaging.refine_alpha(rgb, prob, min_share=0.12 if group == "shoes" else 0.2, edge_scale=1.5)
-                # Worn garments border skin and background; tighten the soft edge so no halo of either remains.
-                alpha = np.clip((alpha - 0.25) / 0.7, 0, 1).astype(np.float32)
                 if (alpha > 0.5).mean() < MIN_AREA[group] * 0.5:
                     continue
                 # Worn garments are not straightened: the wearer, not the garment, sets the angle.
@@ -180,7 +196,7 @@ class Pipeline:
                     garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten))
             else:
                 used = "single"
-                alpha = imaging.refine_alpha(rgb, matte, trim_thin=True)
+                alpha = imaging.refine_alpha(rgb, _closeup_aware(matte, probs), trim_thin=True)
                 garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten))
         lap("refine")
         for g in garments:
