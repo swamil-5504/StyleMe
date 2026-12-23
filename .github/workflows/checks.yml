@@ -5,9 +5,8 @@
 # run on EVERY call. Area-specific checks run on a PR only when that area changed, otherwise they are SKIPPED
 # (which does not block the PR): bundle export (app code), native prebuild + Android build (native/config),
 # server tests + real ML models (server/), AI Stylist gate (stylist files).
-# Platform policy (Android-first): iOS prebuild and the iOS bundle run ONLY when include_ios is true (manual
-# runs). The Android Gradle build runs on PRs that change native files (android_build: auto), never again on the
-# merge to main (the PR already built that exact code), and always on a manual full run.
+# Platform policy: iOS prebuild and the iOS bundle run ONLY when include_ios is true (manual runs). The Android
+# Gradle build is PAUSED (android_build defaults to 'never'): it runs only on a manual Main validation run.
 #
 # Rules: no `continue-on-error` on these jobs, no skipped tests. If a check fails, fix the code.
 name: Checks
@@ -20,9 +19,10 @@ on:
         type: boolean
         default: false
       android_build:
-        description: "'auto' = only when native files changed, 'never', or 'always'"
+        # Paused until Android development starts: set the default back to 'auto' to build on native PRs again.
+        description: "'never' (default), 'auto' = only when native files changed, or 'always'"
         type: string
-        default: auto
+        default: never
       include_ios:
         description: Also run iOS prebuild and the iOS bundle export (off until iOS work resumes)
         type: boolean

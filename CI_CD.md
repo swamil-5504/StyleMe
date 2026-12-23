@@ -41,12 +41,12 @@ integration tests, Regression tests (core app), Expo config & doctor, and the se
 
 **Only when relevant files change**. Otherwise the job shows as **skipped**, which does not block the merge:
 
-| Job                                                      | Runs when the PR changes                                                                                                           |
-| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| Production bundle export                                 | `src/**`, `assets/**`, `package.json`, the lockfile, `app.json`, `metro.config.js`, `babel.config.js`, `tsconfig.json`             |
-| Native config (ios / android), Android build (debug APK) | `package.json`, the lockfile, `app.json`, `eas.json`, `metro.config.js`, `plugins/**`, `assets/**`                                 |
-| Processing server tests, ML models load & infer          | `server/**`                                                                                                                        |
-| AI Stylist checks (stylist tests must exist and pass)    | `src/features/stylist/**`, `src/ml/recommendations/**`, the stylist tab, `src/app/outfit/**`, the outfit repository, stylist tests |
+| Job                                                   | Runs when the PR changes                                                                                                           |
+| ----------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Production bundle export                              | `src/**`, `assets/**`, `package.json`, the lockfile, `app.json`, `metro.config.js`, `babel.config.js`, `tsconfig.json`             |
+| Native config (android; ios only when requested)      | `package.json`, the lockfile, `app.json`, `eas.json`, `metro.config.js`, `plugins/**`, `assets/**`                                 |
+| Processing server tests, ML models load & infer       | `server/**`                                                                                                                        |
+| AI Stylist checks (stylist tests must exist and pass) | `src/features/stylist/**`, `src/ml/recommendations/**`, the stylist tab, `src/app/outfit/**`, the outfit repository, stylist tests |
 
 **On `main`**, every merge runs the core checks plus the area checks for what it changed, without a second
 Android build. A manual run of _Main validation_ runs everything.
@@ -57,9 +57,8 @@ Android build. A manual run of _Main validation_ runs everything.
   with **Include iOS** ticked (Actions → Main validation → Run workflow). Builds that need native compilation
   happen in EAS, which stays opt-in.
 - **JS/TS, UI and styling PRs never build natively.** They get lint, typecheck, tests, regression and Expo checks.
-- **Android Gradle build**: only on PRs that change native files. It does **not** run again when the PR merges
-  into `main`: "require branch up to date" means the PR already built the same code. A manual run of _Main
-  validation_ builds everything.
+- **Android Gradle build: paused.** It doesn't run on PRs or merges, only on a manual run of _Main validation_.
+  To switch it back on for native PRs, set `android_build`'s default to `auto` in `checks.yml`.
 - **EAS cloud builds** (release.yml) are opt-in, Android by default; iOS only when chosen by hand.
 
 All Jest tests, stylist tests included, still run on **every** PR in _Unit & integration tests_. They are fast,
