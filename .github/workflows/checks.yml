@@ -5,7 +5,9 @@
 # run on EVERY call. Area-specific checks run on a PR only when that area changed, otherwise they are SKIPPED
 # (which does not block the PR): bundle export (app code), native prebuild + Android build (native/config),
 # server tests + real ML models (server/), AI Stylist gate (stylist files).
-# main-validation.yml passes run_all: true, so main always runs everything.
+# Platform policy (Android-first): iOS prebuild and the iOS bundle run ONLY when include_ios is true (manual
+# runs). The Android Gradle build runs on PRs that change native files (android_build: auto), never again on the
+# merge to main (the PR already built that exact code), and always on a manual full run.
 #
 # Rules: no `continue-on-error` on these jobs, no skipped tests. If a check fails, fix the code.
 name: Checks
@@ -15,6 +17,14 @@ on:
     inputs:
       run_all:
         description: Run every area-specific check regardless of which files changed
+        type: boolean
+        default: false
+      android_build:
+        description: "'auto' = only when native files changed, 'never', or 'always'"
+        type: string
+        default: auto
+      include_ios:
+        description: Also run iOS prebuild and the iOS bundle export (off until iOS work resumes)
         type: boolean
         default: false
 
@@ -172,7 +182,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
-      - run: npm run export:check
+      - name: Export production bundles (android, web${{ inputs.include_ios && ', ios' || '' }})
+        run: npx expo export --platform android --platform web ${{ inputs.include_ios && '--platform ios' || '' }} --output-dir dist
       - uses: actions/upload-artifact@v4
         with:
           name: js-bundles
@@ -188,7 +199,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        platform: [ios, android]
+        platform: ${{ fromJSON(inputs.include_ios && '["android","ios"]' || '["android"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup
@@ -207,7 +218,7 @@ jobs:
   android-build:
     name: Android build (debug APK)
     needs: changes
-    if: needs.changes.outputs.native == 'true'
+    if: inputs.android_build == 'always' || (inputs.android_build == 'auto' && needs.changes.outputs.native == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:

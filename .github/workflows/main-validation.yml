@@ -1,11 +1,16 @@
-# Runs on every push to main (including merged PRs) and repeats every mandatory check,
-# so a broken main is noticed immediately. The release pipeline only runs after this passes.
+# Runs on every push to main (including merged PRs): core checks always, area checks for what the merge touched,
+# no duplicate native build. Run it by hand (Actions → Main validation → Run workflow) for a full build. The release pipeline only runs after this passes.
 name: Main validation
 
 on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      include_ios:
+        description: Include iOS prebuild and iOS bundle export
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -22,7 +27,11 @@ jobs:
       contents: read
       pull-requests: read
     with:
-      run_all: true
+      # Merge to main: core checks + whatever area the merge touched, but no second Android build of code its PR
+      # already built. Manual run: everything, including the Android build (and iOS if ticked).
+      run_all: ${{ github.event_name == 'workflow_dispatch' }}
+      android_build: ${{ github.event_name == 'workflow_dispatch' && 'always' || 'never' }}
+      include_ios: ${{ inputs.include_ios == true }}
 
   healthy:
     name: Main is healthy

@@ -48,8 +48,19 @@ integration tests, Regression tests (core app), Expo config & doctor, and the se
 | Processing server tests, ML models load & infer          | `server/**`                                                                                                                        |
 | AI Stylist checks (stylist tests must exist and pass)    | `src/features/stylist/**`, `src/ml/recommendations/**`, the stylist tab, `src/app/outfit/**`, the outfit repository, stylist tests |
 
-**On `main` everything runs** after every merge (`run_all: true`). That also catches anything a skipped job
-would have found, for example a PR that only edits a workflow file.
+**On `main`**, every merge runs the core checks plus the area checks for what it changed, without a second
+Android build. A manual run of _Main validation_ runs everything.
+
+### Platform policy: Android-first
+
+- **iOS is off by default.** The iOS prebuild and the iOS bundle export run only on a manual run of _Main validation_
+  with **Include iOS** ticked (Actions → Main validation → Run workflow). Builds that need native compilation
+  happen in EAS, which stays opt-in.
+- **JS/TS, UI and styling PRs never build natively.** They get lint, typecheck, tests, regression and Expo checks.
+- **Android Gradle build**: only on PRs that change native files. It does **not** run again when the PR merges
+  into `main`: "require branch up to date" means the PR already built the same code. A manual run of _Main
+  validation_ builds everything.
+- **EAS cloud builds** (release.yml) are opt-in, Android by default; iOS only when chosen by hand.
 
 All Jest tests, stylist tests included, still run on **every** PR in _Unit & integration tests_. They are fast,
 and a change elsewhere (for example to the wardrobe) can break the stylist.
