@@ -81,45 +81,30 @@ jobs:
 
   quality:
     name: Typecheck & lint
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - run: npm run typecheck
       - run: npm run lint -- --max-warnings 0
 
   unit-tests:
     name: Unit & integration tests
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - run: npm run test:unit
 
   regression-tests:
     name: Regression tests (core app)
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: Regression suite must exist and not shrink below the protected flows
         run: |
           count=$(find tests/regression -name '*.regression.test.ts*' | wc -l)
@@ -129,17 +114,13 @@ jobs:
 
   stylist:
     name: AI Stylist checks
-    needs: [install, changes]
+    needs: changes
     if: needs.changes.outputs.stylist == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: AI Stylist code ships with AI Stylist tests
         run: |
           if [ -d src/features/stylist ] || [ -d src/ml/recommendations ]; then
@@ -160,16 +141,11 @@ jobs:
 
   expo-config:
     name: Expo config & doctor
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - name: app.json resolves to a valid public config
         run: npm run --silent config:check > /dev/null
       - name: eas.json is valid JSON with the expected build profiles
@@ -178,16 +154,11 @@ jobs:
 
   export:
     name: Production bundle export
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       - run: npm run export:check
       - uses: actions/upload-artifact@v4
         with:
@@ -197,7 +168,6 @@ jobs:
 
   native-config:
     name: Native config (${{ matrix.platform }})
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 20
     strategy:
@@ -206,11 +176,7 @@ jobs:
         platform: [ios, android]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
-      - run: npm ci
+      - uses: ./.github/actions/setup
       # Generates the native project from app.json + config plugins (CNG), the same step EAS Build runs.
       # Catches broken plugins, permissions, bundle ids and icons without a Mac.
       - run: npx expo prebuild --platform ${{ matrix.platform }} --no-install --clean
@@ -225,22 +191,18 @@ jobs:
 
   android-build:
     name: Android build (debug APK)
-    needs: [quality, native-config, changes]
+    needs: changes
     if: needs.changes.outputs.native == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
+      - uses: ./.github/actions/setup
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@v4
-      - run: npm ci
       - run: npx expo prebuild --platform android --no-install --clean
       # Compiles every native module (Kotlin/C++) the app uses. Unsigned debug build: no credentials needed.
       - name: Assemble debug APK
@@ -254,7 +216,6 @@ jobs:
 
   server-tests:
     name: Processing server tests
-    needs: install
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -271,7 +232,7 @@ jobs:
 
   model-smoke:
     name: ML models load & infer
-    needs: [server-tests, changes]
+    needs: changes
     if: needs.changes.outputs.server == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
