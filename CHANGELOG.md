@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased (feature/ai-stylist)
+
+### Added
+- AI Stylist "Check on web" mode: search shops that deliver to Germany with a maximum price (10/20/50/100 € or any
+  amount), category, colour and men/women/unisex; shop links with the price filter applied where the shop supports it.
+- Live eBay.de prices through the PC server (optional, free eBay developer keys): price, shipping, total, cheapest
+  first, budget strictly enforced, unknown shipping disclosed or hidden.
+- "Complete it with your closet": one affordable product combined with clothes you own.
+- "Worth adding to your closet": pieces that would create the most new outfits.
+- "Find similar on the web" on every closet item.
+
+### Improved
+- Background removal: detailed second pass on photos of a person, colour-guided edges, smoothed outlines, hands and
+  skin removed from worn garments, close-up photos keep the whole garment.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

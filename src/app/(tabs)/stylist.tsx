@@ -9,7 +9,10 @@ import { EmptyState } from '@/components/EmptyState';
 import { GarmentGlyph } from '@/components/illustrations/GarmentGlyph';
 import { Screen } from '@/components/Screen';
 import { ScreenHeader } from '@/components/ScreenHeader';
+import { Segmented } from '@/components/Segmented';
 import { OCCASIONS, SEASONS } from '@/features/profile/preferences';
+import { WebPanel } from '@/features/shopping/components/WebPanel';
+import { useWebSearch } from '@/features/shopping/store';
 import { useStylistContext } from '@/features/stylist/context';
 import { OutfitCard } from '@/features/stylist/components/OutfitCard';
 import {
@@ -33,6 +36,35 @@ function ChipRow({ children }: { children: React.ReactNode }) {
 }
 
 export default function Stylist() {
+  const mode = useWebSearch((s) => s.mode);
+  const setMode = useWebSearch((s) => s.setMode);
+  return (
+    <Screen>
+      <ScreenHeader
+        overline="AI Stylist"
+        title={mode === 'wardrobe' ? 'Outfits from your closet' : 'Check on web'}
+        subtitle={
+          mode === 'wardrobe'
+            ? 'Every outfit uses only clothes you own, scored on colour, fit, style, formality and season.'
+            : 'Real products from shops that deliver to Germany, within your price limit. Nothing is added to your closet unless you add it.'
+        }
+      />
+      <View style={styles.mode}>
+        <Segmented
+          value={mode}
+          onChange={setMode}
+          options={[
+            { value: 'wardrobe', label: 'My wardrobe' },
+            { value: 'web', label: 'Check on web' },
+          ]}
+        />
+      </View>
+      {mode === 'wardrobe' ? <WardrobeStylist /> : <WebPanel />}
+    </Screen>
+  );
+}
+
+function WardrobeStylist() {
   const { occasion, season, shown, setOccasion, setSeason, setShown } = useStylistContext();
   const context = useRecommendationContext();
   const { data: outfits, isLoading, items } = useRecommendations(context, 8, shown);
@@ -56,13 +88,7 @@ export default function Stylist() {
     router.push({ pathname: '/outfit/[signature]', params: { signature: o.signature } });
 
   return (
-    <Screen>
-      <ScreenHeader
-        overline="AI Stylist"
-        title="Outfits from your closet"
-        subtitle="Every outfit uses only clothes you own, scored on colour, fit, style, formality and season."
-      />
-
+    <>
       <View style={styles.filters}>
         <AppText variant="overline" color="textMuted">
           Occasion
@@ -126,11 +152,12 @@ export default function Stylist() {
           ) : null}
         </View>
       )}
-    </Screen>
+    </>
   );
 }
 
 const styles = StyleSheet.create({
+  mode: { marginBottom: spacing.xl },
   filters: { gap: spacing.sm, marginBottom: spacing.xl },
   chips: { gap: spacing.sm, paddingRight: spacing.xl },
   list: { gap: spacing.xl, paddingBottom: spacing.xxl },

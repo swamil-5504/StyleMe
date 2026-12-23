@@ -11,6 +11,7 @@ import { IconButton } from '@/components/IconButton';
 import { ListRow, ListSection } from '@/components/ListRow';
 import { TextLink } from '@/components/TextLink';
 import { labelFor } from '@/features/profile/preferences';
+import { useWebSearch } from '@/features/shopping/store';
 import {
   CATEGORY_GROUPS,
   ITEM_FITS,
@@ -212,6 +213,14 @@ export default function ClothingDetail() {
             onPress={() => router.push({ pathname: '/clothing/[id]/edit', params: { id: item.id } })}
           />
           <Button label="Replace photo" variant="secondary" loading={replace.isPending} onPress={replacePhoto} />
+          <Button
+            label="Find similar on the web"
+            variant="secondary"
+            onPress={() => {
+              useWebSearch.getState().searchFor({ category: item.category, color: item.primaryColor });
+              router.navigate('/stylist');
+            }}
+          />
           <Button
             label="Delete item"
             variant="ghost"
