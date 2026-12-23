@@ -1,0 +1,35 @@
+# Runs on every pull request to main, and again on every new commit pushed to it.
+# "PR gate" is the single required status check in branch protection (see BRANCH_PROTECTION.md):
+# it passes only if every mandatory check passed.
+name: PR validation
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+      pull-requests: read
+
+  gate:
+    name: PR gate
+    if: always()
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: All mandatory checks passed
+        run: |
+          echo "checks result: ${{ needs.checks.result }}"
+          test "${{ needs.checks.result }}" = success

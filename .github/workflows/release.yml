@@ -1,0 +1,125 @@
+# Release pipeline. Runs ONLY after "Main validation" succeeded on main (or by hand on main).
+#
+# 1. If package.json's version has no GitHub release yet, it builds the JS bundles and creates a DRAFT
+#    release vX.Y.Z with them attached. A person reviews and publishes the draft; nothing is published
+#    automatically, and nothing is ever submitted to the App Store or Play Store.
+# 2. Optional EAS preview builds (cloud), only when the repository variable EAS_PREVIEW_BUILDS is 'true' and the
+#    EXPO_TOKEN secret is set. Profile "preview" = internal distribution, never the production profile.
+name: Release
+
+on:
+  workflow_run:
+    workflows: [Main validation]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      eas_platform:
+        description: EAS preview build platform (ios needs Apple credentials stored in EAS)
+        type: choice
+        options: [none, android, ios, all]
+        default: none
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    name: Prepare release
+    # Never release from a failed validation or from anything but main.
+    if: >-
+      (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_branch == 'main') ||
+      (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      exists: ${{ steps.version.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The exact commit that passed validation.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - name: Read version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node -p "require('./package.json').version")
+          app_version=$(node -p "require('./app.json').expo.version")
+          if [ "$version" != "$app_version" ]; then
+            echo "::error::package.json ($version) and app.json ($app_version) versions differ"; exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" > /dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "Release v$version already exists; nothing to prepare." >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.exists == 'false'
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - if: steps.version.outputs.exists == 'false'
+        run: npm ci
+      - name: Build release bundles
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          npm run export:check
+          tar -czf "styleme-${{ steps.version.outputs.version }}-bundles.tar.gz" dist
+      - name: Release notes from CHANGELOG.md
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          awk -v v="${{ steps.version.outputs.version }}" '
+            $0 ~ "^## \\[" v "\\]" {on=1; next}
+            on && /^## \[/ {exit}
+            on {print}
+          ' CHANGELOG.md > notes.md
+          [ -s notes.md ] || echo "Release ${{ steps.version.outputs.version }}" > notes.md
+          printf '\n---\nValidated by Main validation on %s. Draft: review, then publish by hand.\n' "${{ github.event.workflow_run.head_sha || github.sha }}" >> notes.md
+      - name: Create DRAFT GitHub release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v${{ steps.version.outputs.version }}" \
+            --draft \
+            --target "${{ github.event.workflow_run.head_sha || github.sha }}" \
+            --title "StyleMe ${{ steps.version.outputs.version }}" \
+            --notes-file notes.md \
+            "styleme-${{ steps.version.outputs.version }}-bundles.tar.gz"
+
+  eas-preview:
+    name: EAS preview build
+    needs: prepare
+    if: >-
+      vars.EAS_PREVIEW_BUILDS == 'true' &&
+      (github.event_name == 'workflow_run' || inputs.eas_platform != 'none')
+    runs-on: ubuntu-latest
+    environment: eas-preview # add required reviewers to this environment to approve each cloud build
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Check EXPO_TOKEN is configured
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          if [ -z "$EXPO_TOKEN" ]; then echo "::error::Add the EXPO_TOKEN secret (see CI_CD.md)"; exit 1; fi
+      # Credentials (Android keystore, Apple certificates) live in EAS, never in this repository.
+      - name: Start EAS build (preview profile)
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: npx eas-cli@latest build --profile preview --platform "${{ inputs.eas_platform || 'android' }}" --non-interactive --no-wait
