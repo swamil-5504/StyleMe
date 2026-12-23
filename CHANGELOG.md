@@ -1,6 +1,21 @@
 # Changelog
 
-## [0.5.1] - 2026-12-23
+## [0.6.0] - 2026-12-23
+
+### Added
+- AI Stylist (`src/ml/recommendations`): deterministic outfit engine using only owned items. It covers beam-search
+  generation, five explainable factor scores (colour theory in CIELAB/LCh, compatibility, style, formality,
+  season/temperature) with configurable 30/25/20/15/10 weights, diversity ranking and replacement alternatives.
+- Personal taste model: on-device logistic regression trained on likes, dislikes and saves, blended in as feedback
+  grows.
+- Migration v3: `outfits`, `outfit_items` (cascade + trigger: deleting a garment removes outfits containing it) and
+  `outfit_feedback`.
+- Screens: AI Stylist tab (occasion and season filters, outfit cards with flat-lay composition, save/like/not for me,
+  show different outfits), outfit detail (score breakdown with reasons, replace any piece with another owned item,
+  favourite, remove), Saved tab (favourites filter), Home "Today's outfit".
+- `docs/recommendations.md`.
+
+
 
 ### Fixed
 - Photo processing pairing when the phone cannot reach the PC's port directly (e.g. Wi-Fi set to "Public" in Windows,

@@ -7,8 +7,20 @@
 | 0.3.0 | Digital Closet | Completed (Expo Go) | `npx expo start --tunnel`, scan with Expo Go; no signed iOS binary (no paid Apple account) |
 | 0.4.0 | Image Processing | Completed in 0.5.0 (Expo Go + PC server) | released together with 0.5 |
 | 0.5.0 | Clothing Intelligence | Completed (Expo Go + PC server) | `npx expo start --tunnel` + `npm run server`; no signed iOS binary (no paid Apple account) |
-| 0.6.0 | AI Stylist | Pending | — |
+| 0.6.0 | AI Stylist | Completed (Expo Go) | `npx expo start`; no signed iOS binary (no paid Apple account) |
 | 0.7.0 | Complete MVP | Pending | — |
+
+## 0.6.0 — AI Stylist (2026-12-23)
+
+- Build number: none (Expo Go).
+- Features: closet-only outfit engine with five explainable scores, personal taste model, outfit detail with
+  replacements, saved outfits, today's outfit. See docs/recommendations.md.
+- Tests: typecheck, lint, Jest (engine: owned items only, deterministic, formula, filters, temperature, dress outfits,
+  colour theory, learning from likes, disliked outfits hidden, deleted items ignored; repository: save once, refuse
+  items not owned, cascade on delete, feedback). Flow checked in a 390x844 browser preview with 7 real garments
+  processed by the local server: stylist list, occasion filter, save, detail, replace, saved tab, home.
+- Not verified yet: on a physical iPhone.
+- Download URL: none. Install path: Expo Go.
 
 ## 0.5.0 — Image processing & clothing intelligence (phases 0.4 + 0.5, 2026-12-23)
 

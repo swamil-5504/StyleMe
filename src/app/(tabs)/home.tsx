@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useMemo } from 'react';
 import { Pressable, ScrollView, StyleSheet, View } from 'react-native';
 
 import { AppText } from '@/components/AppText';
@@ -13,6 +14,15 @@ import { colorFor } from '@/features/wardrobe/catalog';
 import { ClothingImage } from '@/features/wardrobe/components/ClothingImage';
 import { wardrobeStats } from '@/features/wardrobe/query';
 import { useWardrobeItems } from '@/features/wardrobe/useWardrobe';
+import { seasonFor } from '@/features/stylist/context';
+import { OutfitCard } from '@/features/stylist/components/OutfitCard';
+import {
+  useOutfitFeedbackMutation,
+  useRecommendations,
+  useSaveOutfit,
+  useSavedOutfits,
+} from '@/features/stylist/useStylist';
+import type { RecommendationContext } from '@/ml/recommendations/types';
 import { colors, radius, spacing } from '@/theme/tokens';
 import { greetingFor } from '@/utils/greeting';
 
@@ -34,10 +44,21 @@ export default function Home() {
   const greeting = greetingFor(new Date());
   const stats = wardrobeStats(items);
   const recent = items.slice(0, 8);
-  const canStyle =
-    (stats.byGroup.tops > 0 || stats.byGroup.dresses > 0) &&
-    (stats.byGroup.bottoms > 0 || stats.byGroup.dresses > 0) &&
-    stats.byGroup.shoes > 0;
+  // Today's outfit: the top recommendation for the user's first preferred occasion and the current season.
+  const todayContext = useMemo<RecommendationContext>(
+    () => ({
+      occasion: profile?.preferences.preferredOccasions[0] ?? 'everyday',
+      season: seasonFor(new Date()),
+      preferredStyles: profile?.preferences.preferredStyles ?? [],
+      dislikedStyles: profile?.preferences.dislikedStyles ?? [],
+    }),
+    [profile],
+  );
+  const { data: todays } = useRecommendations(todayContext, 1);
+  const today = todays?.[0];
+  const { data: saved = [] } = useSavedOutfits();
+  const save = useSaveOutfit();
+  const feedback = useOutfitFeedbackMutation();
 
   return (
     <Screen>
@@ -52,11 +73,16 @@ export default function Home() {
         <AppText variant="overline" color="textMuted">
           Today&apos;s outfit
         </AppText>
-        {canStyle ? (
-          <EmptyState
-            illustration={<GarmentGlyph kind="tee" size={96} />}
-            title="Your closet is ready"
-            description="You have tops, bottoms and shoes. The AI Stylist that combines them into outfits arrives in v0.6."
+        {today ? (
+          <OutfitCard
+            outfit={today}
+            meta={`${todayContext.occasion ? `${todayContext.occasion} · ` : ''}${todayContext.season}`}
+            saved={saved.some((o) => o.signature === today.signature)}
+            liked={false}
+            onOpen={() => router.push({ pathname: '/outfit/[signature]', params: { signature: today.signature } })}
+            onSave={() => save.mutate({ outfit: today, context: todayContext })}
+            onLike={() => feedback.mutate({ outfit: today, type: 'like', context: todayContext })}
+            onDislike={() => feedback.mutate({ outfit: today, type: 'dislike', context: todayContext })}
           />
         ) : (
           <EmptyState

@@ -62,6 +62,7 @@ export default function RootLayout() {
               name="clothing/[id]/edit"
               options={{ ...stackedHeader, presentation: 'modal', title: 'Edit details' }}
             />
+            <Stack.Screen name="outfit/[signature]" options={{ ...stackedHeader, title: 'Outfit' }} />
             <Stack.Screen
               name="clothing/filters"
               options={{ presentation: 'formSheet', sheetAllowedDetents: [0.75, 1], sheetGrabberVisible: true }}

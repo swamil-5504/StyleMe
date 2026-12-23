@@ -83,6 +83,60 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_processing_jobs_item ON processing_jobs (clothing_item_id);
     `,
   },
+  {
+    version: 3,
+    name: 'outfits',
+    sql: `
+      CREATE TABLE outfits (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        signature TEXT NOT NULL,
+        name TEXT NOT NULL CHECK (length(name) BETWEEN 1 AND 80),
+        occasion TEXT,
+        season TEXT,
+        overall_score REAL CHECK (overall_score BETWEEN 0 AND 100),
+        color_score REAL CHECK (color_score BETWEEN 0 AND 100),
+        compatibility_score REAL CHECK (compatibility_score BETWEEN 0 AND 100),
+        style_score REAL CHECK (style_score BETWEEN 0 AND 100),
+        formality_score REAL CHECK (formality_score BETWEEN 0 AND 100),
+        seasonal_score REAL CHECK (seasonal_score BETWEEN 0 AND 100),
+        explanation TEXT NOT NULL DEFAULT '',
+        is_favorite INTEGER NOT NULL DEFAULT 0 CHECK (is_favorite IN (0, 1)),
+        created_at TEXT NOT NULL DEFAULT ${now},
+        UNIQUE (user_id, signature)
+      );
+      CREATE INDEX idx_outfits_user_created ON outfits (user_id, created_at DESC);
+
+      CREATE TABLE outfit_items (
+        id TEXT PRIMARY KEY NOT NULL,
+        outfit_id TEXT NOT NULL REFERENCES outfits (id) ON DELETE CASCADE,
+        clothing_item_id TEXT NOT NULL REFERENCES clothing_items (id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('top', 'bottom', 'dress', 'outerwear', 'shoes', 'accessory')),
+        UNIQUE (outfit_id, clothing_item_id)
+      );
+      CREATE INDEX idx_outfit_items_outfit ON outfit_items (outfit_id);
+      CREATE INDEX idx_outfit_items_item ON outfit_items (clothing_item_id);
+
+      -- An outfit that lost a garment (the item was deleted) no longer exists: remove it, so no saved outfit ever
+      -- points at a missing or incomplete set of clothes.
+      CREATE TRIGGER trg_outfit_item_removed AFTER DELETE ON outfit_items
+      BEGIN
+        DELETE FROM outfits WHERE id = OLD.outfit_id;
+      END;
+
+      CREATE TABLE outfit_feedback (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users (id) ON DELETE CASCADE,
+        signature TEXT NOT NULL,
+        item_ids TEXT NOT NULL,
+        feedback_type TEXT NOT NULL
+          CHECK (feedback_type IN ('like', 'dislike', 'save', 'wear', 'skip', 'replace')),
+        context TEXT NOT NULL DEFAULT '{}',
+        created_at TEXT NOT NULL DEFAULT ${now}
+      );
+      CREATE INDEX idx_outfit_feedback_user ON outfit_feedback (user_id, created_at);
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations[migrations.length - 1].version;
