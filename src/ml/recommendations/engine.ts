@@ -30,6 +30,11 @@ const NEUTRAL_CONTEXT: RecommendationContext = { occasion: null, season: null };
 /** How strongly a recommendation sharing items with one already chosen is pushed down (diversity). */
 const OVERLAP_PENALTY = 18;
 const RECENT_PENALTY = 6;
+/** Per use of a piece already in a picked outfit (share of the outfit), so one jacket does not star in every look. */
+export const REPEAT_PENALTY = 10;
+/** Ranking bonus per favourite piece (capped), so loved clothes come up more often. Scores are not changed. */
+const FAVOURITE_BONUS = 1.5;
+const MAX_FAVOURITE_BONUS = 3;
 /** Minimum feedback samples before the personal model is used at all. */
 const MIN_SAMPLES = 3;
 
@@ -88,26 +93,32 @@ export class DeterministicEngine implements OutfitRecommendationEngine {
     // Variety: gently push down what was shown recently, unless the user liked it.
     const adjusted = candidates.map((c) => ({
       ...c,
-      rank: c.scores.overall - (recent.has(c.signature) && labels.get(c.signature)?.y !== 1 ? RECENT_PENALTY : 0),
+      rank:
+        c.scores.overall -
+        (recent.has(c.signature) && labels.get(c.signature)?.y !== 1 ? RECENT_PENALTY : 0) +
+        Math.min(MAX_FAVOURITE_BONUS, FAVOURITE_BONUS * c.pieces.filter((p) => p.item.isFavorite).length),
     }));
 
     // Maximal marginal relevance: each pick is the best remaining outfit after a penalty for sharing items with
     // the outfits already picked.
     const chosen: typeof adjusted = [];
     const remaining = [...adjusted];
+    const uses = new Map<string, number>();
     while (chosen.length < limit && remaining.length) {
       let bestIndex = -1;
       let bestValue = -Infinity;
       for (let i = 0; i < remaining.length; i++) {
         const c = remaining[i];
         const overlap = chosen.reduce((m, o) => Math.max(m, sharedShare(c.pieces, o.pieces)), 0);
-        const value = c.rank - OVERLAP_PENALTY * overlap;
+        const value = c.rank - OVERLAP_PENALTY * overlap - REPEAT_PENALTY * repeats(c.pieces, uses);
         if (value > bestValue || (value === bestValue && c.signature < remaining[bestIndex].signature)) {
           bestValue = value;
           bestIndex = i;
         }
       }
-      chosen.push(remaining.splice(bestIndex, 1)[0]);
+      const pick = remaining.splice(bestIndex, 1)[0];
+      for (const p of pick.pieces) uses.set(p.item.id, (uses.get(p.item.id) ?? 0) + 1);
+      chosen.push(pick);
     }
     // Diversity decides WHICH outfits are shown; they are presented best first.
     chosen.sort((a, b) => b.scores.overall - a.scores.overall || (a.signature < b.signature ? -1 : 1));
@@ -249,6 +260,11 @@ function toPieces(items: readonly StylistItem[]): OutfitPiece[] {
       return role ? [{ role, item }] : [];
     }),
   );
+}
+
+/** How often the outfit's pieces were already used on the page, per piece (e.g. 2 of 4 pieces used once = 0.5). */
+export function repeats(pieces: readonly OutfitPiece[], uses: ReadonlyMap<string, number>): number {
+  return pieces.reduce((s, p) => s + (uses.get(p.item.id) ?? 0), 0) / Math.max(1, pieces.length);
 }
 
 /** Share of the smaller outfit's items that the two outfits have in common (0–1). */

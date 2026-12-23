@@ -337,3 +337,38 @@ describe('lookbook board', () => {
     expect(top.width).toBeGreaterThan(shoes.width);
   });
 });
+
+describe('model refinements', () => {
+  it('names outfits by style and palette', () => {
+    const { looks } = generateLooks({ closet, products, filters: filters({ useWeb: false }), context: ctx });
+    expect(looks.some((l) => / in /.test(l.recommendation.title))).toBe(true);
+  });
+
+  it('does not let one piece star in every look', () => {
+    const big = [
+      ...closet,
+      item('navy-shirt', 'shirt', 'navy'),
+      item('white-tee', 'tshirt', 'white'),
+      item('blue-jeans', 'jeans', 'blue'),
+      item('brown-boots', 'boots', 'brown'),
+      item('black-jacket', 'jacket', 'black'),
+    ];
+    const { looks } = generateLooks({
+      closet: big,
+      products,
+      filters: filters({ useWeb: false }),
+      context: ctx,
+      limit: 6,
+    });
+    expect(looks.length).toBe(6);
+    const uses = new Map<string, number>();
+    for (const l of looks) for (const p of l.pieces) uses.set(p.item.id, (uses.get(p.item.id) ?? 0) + 1);
+    expect(Math.max(...uses.values())).toBeLessThan(looks.length);
+  });
+
+  it('starts the wardrobe tab on the current season', () => {
+    const { currentSeason } = jest.requireActual('@/features/discover/filters');
+    expect(currentSeason(new Date(2026, 11, 23))).toBe('winter');
+    expect(currentSeason(new Date(2026, 6, 1))).toBe('summer');
+  });
+});

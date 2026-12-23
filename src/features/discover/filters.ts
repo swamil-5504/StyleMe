@@ -41,7 +41,18 @@ export const BUDGET_OPTIONS = [10, 20, 50, 100] as const;
 /** The "My wardrobe" tab: only what the user owns, no budget, no web. */
 export type WardrobeFilters = Pick<DiscoverFilters, 'occasion' | 'season' | 'style' | 'anchorItemId'>;
 
-export const DEFAULT_WARDROBE: WardrobeFilters = { occasion: null, season: null, style: null, anchorItemId: null };
+/** Meteorological season for a date in the northern hemisphere. */
+export function currentSeason(date = new Date()): 'spring' | 'summer' | 'autumn' | 'winter' {
+  const m = date.getMonth();
+  return m >= 2 && m <= 4 ? 'spring' : m >= 5 && m <= 7 ? 'summer' : m >= 8 && m <= 10 ? 'autumn' : 'winter';
+}
+
+export const DEFAULT_WARDROBE: WardrobeFilters = {
+  occasion: null,
+  season: currentSeason(),
+  style: null,
+  anchorItemId: null,
+};
 
 export function wardrobeFilters(w: WardrobeFilters): DiscoverFilters {
   return {

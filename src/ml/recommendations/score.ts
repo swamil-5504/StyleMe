@@ -64,16 +64,35 @@ export function breakdown(
   return { factors, rule, personal: null, overall: rule };
 }
 
-/** E.g. "Minimalist casual", "Smart work look", "Everyday outfit". */
+const COLOR_WORD: Record<string, string> = { grey: 'grey', navy: 'navy', cream: 'cream', burgundy: 'burgundy' };
+const word = (id: string) => COLOR_WORD[id] ?? id.replace(/-/g, ' ');
+const MONO = new Set(['black', 'white', 'grey']);
+/** Head to toe, the pieces that carry the outfit's colour story. */
+const PROMINENCE = ['outerwear', 'top', 'dress', 'bottom', 'shoes', 'accessory'];
+
+/** "black & olive", "monochrome", "tonal blue", "navy, beige & white"; null when colours are unknown. */
+export function paletteName(pieces: readonly OutfitPiece[]): string | null {
+  const ordered = [...pieces].sort((a, b) => PROMINENCE.indexOf(a.role) - PROMINENCE.indexOf(b.role));
+  const colors = [...new Set(ordered.map((p) => p.item.primaryColor).filter((c): c is string => !!c))];
+  if (!colors.length) return null;
+  if (colors.length === 1) return MONO.has(colors[0]) ? `all ${word(colors[0])}` : `tonal ${word(colors[0])}`;
+  if (colors.every((c) => MONO.has(c))) return 'monochrome';
+  const main = colors.slice(0, 3).map(word);
+  return main.length === 2 ? `${main[0]} & ${main[1]}` : `${main[0]}, ${main[1]} & ${main[2]}`;
+}
+
+/** E.g. "Streetwear in black & olive", "Smart work look in navy & beige", "Everyday outfit". */
 export function outfitTitle(pieces: readonly OutfitPiece[], ctx: RecommendationContext): string {
   const style = dominantStyle(pieces);
   const occasion = ctx.occasion ? occasionLabel(ctx.occasion) : null;
-  if (style && occasion && !styleLabel(style).toLowerCase().includes(occasion)) {
-    return `${styleLabel(style)} ${occasion}`;
-  }
-  if (style) return `${styleLabel(style)} look`;
-  if (occasion) return `${occasion.charAt(0).toUpperCase()}${occasion.slice(1)} outfit`;
-  return 'Outfit';
+  let head: string;
+  if (style && occasion && !styleLabel(style).toLowerCase().includes(occasion))
+    head = `${styleLabel(style)} ${occasion}`;
+  else if (style) head = styleLabel(style);
+  else if (occasion) head = `${occasion.charAt(0).toUpperCase()}${occasion.slice(1)} outfit`;
+  else head = 'Outfit';
+  const palette = paletteName(pieces);
+  return palette ? `${head} in ${palette}` : head === 'Outfit' ? 'Outfit' : `${head} look`;
 }
 
 /** Two strongest reasons (colour first, it is the heaviest factor) and, for weaker outfits, one caveat. */

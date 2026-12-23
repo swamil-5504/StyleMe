@@ -3,6 +3,12 @@
 ## Unreleased (feature/ai-stylist)
 
 ### Added
+- My wardrobe is a swipe deck: one look at a time, swipe right (or the heart) to like, left (or ✕) for "not for
+  me", tap for details, bookmark to save; likes and skips train the personal model. Fits one screen, no scrolling.
+- Explore fashion shows "Coming soon" until real shop data is connected (no controls that do nothing).
+- Model: outfit names from style and colour palette ("Streetwear in black & olive"); one piece no longer appears
+  in every look (repeat penalty); favourite pieces come up more often; the current season is preselected.
+- Wardrobe looks show colour, style and "fit together" scores instead of a cost that is always 0 €.
 - AI Stylist with two tabs: **My wardrobe** (owned clothes only, instant occasion/season/style chips) and
   **Explore fashion** (filter panel with clothing All/Women/Men, budget, wardrobe/online switches, more filters in a
   sheet, **Generate outfits**).

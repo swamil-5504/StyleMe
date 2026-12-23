@@ -119,13 +119,16 @@ export function PieceThumb({ piece, size = 64 }: { piece: LookPiece; size?: numb
 
 /** One row per piece under a look: picture, name, shop or "in your closet", price. */
 export function PieceList({ look }: { look: Look }) {
+  const allOwned = look.pieces.every((p) => p.source.kind === 'owned');
   return (
     <View style={styles.list}>
       {look.pieces.map((p) => {
         const product = p.source.kind === 'product' ? p.source.product : null;
         const meta =
           p.source.kind === 'owned'
-            ? 'In your closet'
+            ? allOwned
+              ? ideaLabel(p)
+              : 'In your closet'
             : product
               ? isSample(product)
                 ? 'Sample piece · example price'
@@ -149,12 +152,14 @@ export function PieceList({ look }: { look: Look }) {
                 {meta}
               </AppText>
             </View>
-            <View style={styles.rowEnd}>
-              <SourceTag piece={p} compact />
-              <AppText variant="caption" color={p.source.kind === 'owned' ? 'textMuted' : 'text'}>
-                {pieceCost(p)}
-              </AppText>
-            </View>
+            {allOwned ? null : (
+              <View style={styles.rowEnd}>
+                <SourceTag piece={p} compact />
+                <AppText variant="caption" color={p.source.kind === 'owned' ? 'textMuted' : 'text'}>
+                  {pieceCost(p)}
+                </AppText>
+              </View>
+            )}
           </View>
         );
       })}

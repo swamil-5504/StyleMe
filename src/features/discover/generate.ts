@@ -2,7 +2,7 @@ import type { DiscoverFilters } from '@/features/discover/filters';
 import type { ClassifiedProduct } from '@/features/discover/products';
 import { costOf } from '@/features/shopping/budget';
 import { groupOf, type CategoryGroupId } from '@/features/wardrobe/catalog';
-import { DeterministicEngine } from '@/ml/recommendations/engine';
+import { DeterministicEngine, repeats, REPEAT_PENALTY } from '@/ml/recommendations/engine';
 import type {
   OutfitPiece,
   OutfitRole,
@@ -229,18 +229,22 @@ function diverse(looks: Look[], limit: number): Look[] {
     const ids = new Set(b.pieces.map((p) => p.item.id));
     return a.pieces.filter((p) => ids.has(p.item.id)).length / Math.max(a.pieces.length, b.pieces.length);
   };
+  const uses = new Map<string, number>();
   while (chosen.length < limit && remaining.length) {
     let best = 0;
     let bestValue = -Infinity;
     remaining.forEach((l, i) => {
       const overlap = chosen.reduce((m, c) => Math.max(m, share(l, c)), 0);
-      const value = l.recommendation.scores.overall - OVERLAP_PENALTY * overlap;
+      const value =
+        l.recommendation.scores.overall - OVERLAP_PENALTY * overlap - REPEAT_PENALTY * repeats(l.pieces, uses);
       if (value > bestValue) {
         bestValue = value;
         best = i;
       }
     });
-    chosen.push(remaining.splice(best, 1)[0]);
+    const pick = remaining.splice(best, 1)[0];
+    for (const p of pick.pieces) uses.set(p.item.id, (uses.get(p.item.id) ?? 0) + 1);
+    chosen.push(pick);
   }
   return chosen;
 }

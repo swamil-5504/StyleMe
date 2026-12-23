@@ -291,38 +291,40 @@ export default function LookDetail() {
         ))}
       </View>
 
-      <View style={[styles.section, styles.totals]}>
-        <AppText variant="heading">Cost</AppText>
-        <View style={styles.totalRow}>
-          <AppText variant="body">Your clothes</AppText>
-          <AppText variant="body">0 €</AppText>
+      {look.kind === 'owned' ? null : (
+        <View style={[styles.section, styles.totals]}>
+          <AppText variant="heading">Cost</AppText>
+          <View style={styles.totalRow}>
+            <AppText variant="body">Your clothes</AppText>
+            <AppText variant="body">0 €</AppText>
+          </View>
+          <View style={styles.totalRow}>
+            <AppText variant="body">New pieces</AppText>
+            <AppText variant="body">{euro(look.cost.items)}</AppText>
+          </View>
+          <View style={styles.totalRow}>
+            <AppText variant="body">Shipping</AppText>
+            <AppText variant="body">
+              {euro(look.cost.shipping)}
+              {look.cost.shippingUnknown ? ' + not stated' : ''}
+            </AppText>
+          </View>
+          <View style={[styles.totalRow, styles.grand]}>
+            <AppText variant="bodyStrong">Extra cost</AppText>
+            <AppText variant="heading">{cost.headline}</AppText>
+          </View>
+          {cost.detail ? (
+            <AppText variant="caption" color="textMuted">
+              {cost.detail}
+            </AppText>
+          ) : null}
+          {look.pieces.some((p) => p.source.kind === 'product') ? (
+            <AppText variant="caption" color="textSubtle">
+              Prices and availability as listed by the shop when the look was made; the shop page has the current price.
+            </AppText>
+          ) : null}
         </View>
-        <View style={styles.totalRow}>
-          <AppText variant="body">New pieces</AppText>
-          <AppText variant="body">{euro(look.cost.items)}</AppText>
-        </View>
-        <View style={styles.totalRow}>
-          <AppText variant="body">Shipping</AppText>
-          <AppText variant="body">
-            {euro(look.cost.shipping)}
-            {look.cost.shippingUnknown ? ' + not stated' : ''}
-          </AppText>
-        </View>
-        <View style={[styles.totalRow, styles.grand]}>
-          <AppText variant="bodyStrong">Extra cost</AppText>
-          <AppText variant="heading">{cost.headline}</AppText>
-        </View>
-        {cost.detail ? (
-          <AppText variant="caption" color="textMuted">
-            {cost.detail}
-          </AppText>
-        ) : null}
-        {look.pieces.some((p) => p.source.kind === 'product') ? (
-          <AppText variant="caption" color="textSubtle">
-            Prices and availability as listed by the shop when the look was made; the shop page has the current price.
-          </AppText>
-        ) : null}
-      </View>
+      )}
 
       <View style={styles.section}>
         <AppText variant="heading">Why it works</AppText>
