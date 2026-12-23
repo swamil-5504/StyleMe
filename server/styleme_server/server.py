@@ -26,6 +26,18 @@ from .pipeline import Pipeline
 
 MAX_BODY = 25 * 1024 * 1024
 TOKEN_FILE = Path(__file__).resolve().parent.parent / ".pairing-token"
+LOG_FILE = Path(__file__).resolve().parent.parent / "logs" / "requests.log"
+_log_lock = threading.Lock()
+
+
+def log(message: str) -> None:
+    """Prints a timestamped line and appends it to server/logs/requests.log (no image data is ever logged)."""
+    line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {message}"
+    print(line, flush=True)
+    with _log_lock:
+        LOG_FILE.parent.mkdir(exist_ok=True)
+        with open(LOG_FILE, "a", encoding="utf-8") as f:
+            f.write(line + "\n")
 
 
 def load_token(reset: bool = False) -> str:
@@ -99,8 +111,8 @@ def make_handler(state: State):
     class Handler(BaseHTTPRequestHandler):
         server_version = f"StyleMe/{__version__}"
 
-        def log_message(self, fmt, *args):  # quieter log, no request bodies
-            sys.stdout.write(f"{self.address_string()} {fmt % args}\n")
+        def log_message(self, fmt, *args):  # one line per response, no request bodies
+            log(f"{self.address_string()} {fmt % args}")
 
         def _cors(self):
             self.send_header("Access-Control-Allow-Origin", "*")
@@ -150,12 +162,19 @@ def make_handler(state: State):
             if not self._authorised():
                 return
             length = int(self.headers.get("Content-Length") or 0)
+            log(
+                f"<- {self.address_string()} POST /v1/process {length / 1e6:.2f} MB "
+                f"(transfer-encoding={self.headers.get('Transfer-Encoding')}, expect={self.headers.get('Expect')})"
+            )
             if length <= 0 or length > MAX_BODY:
                 return self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "too_large", "message": "Photo too large."})
             if not state.ready.wait(timeout=600) or state.pipeline is None:
                 return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "not_ready", "message": state.error or "Models are still loading."})
             try:
-                request = json.loads(self.rfile.read(length))
+                t_read = time.perf_counter()
+                raw = self.rfile.read(length)
+                log(f"   body received in {time.perf_counter() - t_read:.2f}s")
+                request = json.loads(raw)
                 image = base64.b64decode(request["image"], validate=True)
                 mode = request.get("mode", "single")
                 quality = request.get("quality", state.default_quality)
@@ -181,8 +200,14 @@ def make_handler(state: State):
                 traceback.print_exc()
                 return self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "failed", "message": "Processing failed on the PC."})
             total = round(time.perf_counter() - started, 2)
-            print(f"  processed {rgb.shape[1]}x{rgb.shape[0]} as {result.mode}: {len(garments)} garment(s) in {total}s", flush=True)
-            self._json(HTTPStatus.OK, {"mode": result.mode, "garments": garments, "timings": {**result.timings, "total": total}})
+            payload = {"mode": result.mode, "garments": garments, "timings": {**result.timings, "total": total}}
+            log(
+                f"   processed {rgb.shape[1]}x{rgb.shape[0]} ({mode}/{quality}) as {result.mode}: "
+                f"{len(garments)} garment(s) in {total}s, sending {len(json.dumps(payload)) / 1e6:.1f} MB"
+            )
+            t_send = time.perf_counter()
+            self._json(HTTPStatus.OK, payload)
+            log(f"-> sent in {time.perf_counter() - t_send:.2f}s")
 
     return Handler
 

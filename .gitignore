@@ -68,3 +68,4 @@ server/models/
 server/.pairing-token
 __pycache__/
 *.pyc
+server/logs/
