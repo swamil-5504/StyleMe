@@ -211,3 +211,13 @@ describe('regression: leaving guest mode', () => {
     expect(screen).toHavePathname('/home'); // already onboarded: straight back in
   });
 });
+
+describe('regression: copy look', () => {
+  it('opens and asks to connect the PC when it is not paired', async () => {
+    await startAsOnboardedGuest();
+    await act(async () => router.navigate('/copy-look'));
+    await settle();
+    expect(screen).toHavePathname('/copy-look');
+    expect(screen.getByText('Connect your PC')).toBeTruthy();
+  });
+});

@@ -31,7 +31,7 @@
 /                    entry gate → /welcome, /onboarding or /home
 signed out:          /welcome · /sign-up · /sign-in · /forgot-password      (src/app/(auth))
 needs onboarding:    /onboarding (6 skippable steps)
-in app:              (tabs) /home · /closet · /stylist · /saved · /profile, plus /preferences, /settings
+in app:              (tabs) /home · /closet · /stylist · /copy-look · /profile, plus /saved, /trend/[id], /preferences, /settings
 clothing (v0.3):     /clothing/add (sheet) · /clothing/camera · /clothing/new (modal, one photo at a time)
                      /clothing/[id] · /clothing/[id]/edit · /clothing/filters (sheet)
 ```

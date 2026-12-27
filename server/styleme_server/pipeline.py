@@ -204,17 +204,24 @@ class Pipeline:
     def _tag(self, garment: Garment) -> None:
         # Tag the garment alone: the wearer's other clothes in an on-model frame would confuse the classifier.
         image = imaging.compose_preview(garment.rgba) if garment.steps.get("view") == "on_model" else garment.preview
-        emb = self.tagger.embed_image(image)
-        garment.embedding = emb
+        garment.embedding = self.tagger.embed_image(image)  # kept: the app learns from it and finds similar items
+        garment.tags = self.tags(garment.kind, image, embedding=garment.embedding)
+
+    def tags(
+        self, kind: str, preview: np.ndarray, exclude: tuple[str, ...] = (), embedding: np.ndarray | None = None
+    ) -> dict:
+        """Category, pattern, material … of one garment on the catalogue backdrop. `exclude`: categories ruled out.
+        `embedding`: the image's embedding when the caller already has it (saves running the model twice)."""
+        emb = self.tagger.embed_image(preview) if embedding is None else embedding
         allowed = None
-        if garment.kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
-            groups = PARSER_GROUP_TO_CATEGORY_GROUPS[garment.kind]
-            allowed = {c for c, g in CATEGORY_GROUP.items() if g in groups}
+        if kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
+            groups = PARSER_GROUP_TO_CATEGORY_GROUPS[kind]
+            allowed = {c for c, g in CATEGORY_GROUP.items() if g in groups and c not in exclude}
         tags = {"category": self.tagger.score(emb, "category", top=3, allowed=allowed)}
         for attribute in ("pattern", "material", "sleeve", "fit"):
             tags[attribute] = self.tagger.score(emb, attribute, top=2)
         tags["style"] = self.tagger.score(emb, "style", top=3)
-        garment.tags = tags
+        return tags
 
     def process(
         self, rgb: np.ndarray, *, mode: str = "single", quality: str = "quality", enhance: bool = True,

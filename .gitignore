@@ -72,3 +72,6 @@ server/logs/
 server/.env
 
 server/feeds/
+
+# Trending looks found on the web (Copy Look)
+server/trends/

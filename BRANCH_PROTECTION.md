@@ -79,4 +79,3 @@ gh api repos/swamil-5504/StyleMe/branches/main/protection --jq '{checks: .requir
 
 - Dependency graph, Dependabot alerts and Dependabot security updates: on
 - Secret scanning and push protection: on (free for public repositories)
-- Code scanning: CodeQL results from `security.yml` appear here

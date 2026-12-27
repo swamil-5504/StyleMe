@@ -22,7 +22,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from . import __version__, imaging, models, shopping
+from . import __version__, imaging, models, shopping, trends
 from .labels import PROMPTS
 from .ml import TAGGER_BACKENDS, GarmentParser, Segmenter, Tagger
 from .pipeline import Pipeline
@@ -83,6 +83,12 @@ class State:
         self.ready = threading.Event()
         self.error: str | None = None
         self.busy = threading.Semaphore(1)  # one photo at a time keeps memory use predictable
+        self.trends = trends.Trends()
+
+    def outfit_in(self, rgb) -> list[dict] | None:
+        """The clothes in a trend photo. Takes its turn with the user's own photos."""
+        with self.busy:
+            return trends.outfit_in(rgb, self.pipeline.parser, self.pipeline.tags)
 
     def load(self) -> None:
         try:
@@ -156,6 +162,15 @@ def make_handler(state: State):
             if self.path == "/v1/shop/status":
                 if self._authorised():
                     self._json(HTTPStatus.OK, {"providers": shopping.status()})
+                return
+            if self.path == "/v1/trends":
+                if self._authorised():
+                    if state.ready.is_set():
+                        state.trends.refresh_if_due(state.outfit_in)
+                    looks = state.trends.snapshot()
+                    # Until the models are loaded nothing can be looked up yet: tell the app to ask again.
+                    looks["refreshing"] = looks["refreshing"] or not (state.ready.is_set() or state.error)
+                    self._json(HTTPStatus.OK, looks)
                 return
             if self.path != "/v1/health":
                 self._json(HTTPStatus.NOT_FOUND, {"error": "not_found"})

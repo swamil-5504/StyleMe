@@ -16,6 +16,7 @@ Current release: **v0.6.0: AI Stylist** (see [RELEASES.md](RELEASES.md) and
 | 0.4 | Image processing | Background removal, hanger/speck clean-up, straightening, edge refinement, light clean-up, standard #E9E9E9 catalogue previews, transparent masters; **outfit photos of you are split into top, bottoms, shoes, bag** | Done (runs on the free StyleMe server on your PC) |
 | 0.5 | Clothing intelligence | Automatic category, colours (CIELAB clustering), pattern, material, sleeves, fit, style, formality and seasons, with "Please check" on uncertain fields; everything editable | Done |
 | 0.6 | AI Stylist | Outfits only from your own closet: occasion/season filters, colour theory, explainable scores, replace any piece, saved outfits, likes/dislikes that train a personal model, today's outfit | Done |
+| Next | Copy Look | Current looks from fashion magazines, recreated with your own clothes or bought (needs the PC server), see [docs/copy-look.md](docs/copy-look.md) | In review (issue #8) |
 | 0.7 | MVP polish | Regression tests, performance, final verification | Planned |
 
 How it fits together:
