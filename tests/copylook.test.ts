@@ -163,6 +163,13 @@ describe('matching a look with the closet', () => {
       expect(ownedCount(m)).toBe(0);
     });
 
+    it('counts the same owned pieces when stand-ins are left out', () => {
+      const closet = [trousers('black'), makeItem({ category: 'jacket', primaryColor: 'black' })];
+      const quick = matchLook([jacketPiece, tan], closet, {}, { swaps: false });
+      expect(quick[1].best).toBeNull();
+      expect(ownedCount(quick)).toBe(ownedCount(matchLook([jacketPiece, tan], closet)));
+    });
+
     it('offers no stand-in that clashes with the rest of the look', () => {
       const red: TrendPiece = { ...jacketPiece, color: 'red' };
       const clash = matchLook([red, tan], [trousers('pink'), trousers('green')]);

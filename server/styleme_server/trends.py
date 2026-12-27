@@ -13,6 +13,8 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
+import ipaddress
 import json
 import os
 import re
@@ -44,6 +46,7 @@ MAX_FEED_BYTES = 20 * 1024 * 1024
 MAX_AGE_DAYS = 60
 MAX_LOOKS = 60
 PER_ARTICLE = 6  # looks kept per article, so one long article does not fill the page
+SAVE_EVERY = 5  # looks found between two saves, so an interrupted refresh loses little
 PER_FEED = 14  # photos analysed per feed and refresh
 CACHE_VERSION = 1
 
@@ -241,9 +244,40 @@ def usable_photo(photo: Photo) -> bool:
     return not OFF_TOPIC.search(f"{photo.alt} {photo.heading}")
 
 
+class _PublicConnection(http.client.HTTPSConnection):
+    """Refuses private addresses. Checked on the open connection and before the request is sent, so neither a redirect
+    nor a DNS answer that changes in between can point the server at a device in the home network."""
+
+    def connect(self) -> None:
+        super().connect()
+        if self._tunnel_host:  # through a proxy the user configured: the address is the proxy's
+            return
+        address = self.sock.getpeername()[0].split("%")[0]
+        if not ipaddress.ip_address(address).is_global:
+            self.close()
+            raise OSError(f"{self.host} is not a public address")
+
+
+class _PublicHandler(urllib.request.HTTPSHandler):
+    def https_open(self, request):
+        return self.do_open(_PublicConnection, request)
+
+
+class _HttpsRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urlsplit(newurl).scheme != "https":
+            raise urllib.error.URLError("redirect to an address without https")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_PublicHandler, _HttpsRedirects)
+
+
 def download(url: str, limit: int, timeout: float = 20) -> bytes:
+    if urlsplit(url).scheme != "https":
+        raise ValueError("only https addresses are read")
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
+    with _opener.open(request, timeout=timeout) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("too large")
@@ -423,6 +457,19 @@ class Trends:
         per_feed = [self._candidates(f, r or [], now) for f, r in zip(self._feeds, results)]
         # One photo per magazine in turn, so the first looks to appear are already varied.
         queue = [c[i] for i in range(PER_FEED) for c in per_feed if i < len(c)]
+        try:
+            self._analyse(queue, analyse, now)
+        except BaseException:
+            self._save(0)  # keep what was found; 0 = not complete, so a restart carries on
+            raise
+        with self._lock:
+            self._looks = self._trim(self._looks, now)
+            self._rejected = {u: t for u, t in self._rejected.items() if now - t < MAX_AGE_DAYS * 86400}
+            self._updated, self._error = now, None
+        self._save(now)
+
+    def _analyse(self, queue, analyse, now: float) -> None:
+        found = 0
         with ThreadPoolExecutor(3) as pool:
             for (feed, article, photo), data in zip(queue, pool.map(self._photo, queue)):
                 full = sum(l["article"]["url"] == article.link for l in self._looks) >= PER_ARTICLE
@@ -434,11 +481,16 @@ class Trends:
                         self._looks = self._trim([look, *self._looks], now)
                     elif data is not None and not full:
                         self._rejected[photo.url] = now
+                if look:
+                    found += 1
+                    if found % SAVE_EVERY == 0:
+                        self._save(0)
+
+    def _save(self, updated: float) -> None:
         with self._lock:
-            self._looks = self._trim(self._looks, now)
-            self._rejected = {u: t for u, t in self._rejected.items() if now - t < MAX_AGE_DAYS * 86400}
-            self._updated, self._error = now, None
-            state = {"version": CACHE_VERSION, "looks": self._looks, "rejected": self._rejected, "updated": now}
+            state = {
+                "version": CACHE_VERSION, "looks": self._looks, "rejected": dict(self._rejected), "updated": updated,
+            }  # fmt: skip
         self._cache.parent.mkdir(parents=True, exist_ok=True)
         partial = self._cache.with_suffix(".tmp")
         partial.write_text(json.dumps(state), encoding="utf-8")

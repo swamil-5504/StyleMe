@@ -136,6 +136,8 @@ function piecesOf(look: TrendLookData): TrendPiece[] {
 }
 
 export function trendsFrom(response: TrendsResponse): Trends {
+  const current = new Set(response.looks.map((l) => l.id));
+  for (const id of known.keys()) if (!current.has(id)) known.delete(id);
   const looks = response.looks.flatMap((l): TrendLook[] => {
     const pieces = piecesOf(l);
     if (pieces.length < 2) return [];

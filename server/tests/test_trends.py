@@ -119,6 +119,34 @@ class OutfitPhotoTests(unittest.TestCase):
         self.assertFalse(trends.same_photo(a, b))
 
 
+class DownloadTests(unittest.TestCase):
+    def connect_to(self, address):
+        connection = trends._PublicConnection("mag.test")
+
+        def connect(conn):
+            conn.sock = unittest.mock.Mock()
+            conn.sock.getpeername.return_value = (address, 443)
+
+        with unittest.mock.patch.object(trends.http.client.HTTPSConnection, "connect", connect):
+            connection.connect()
+
+    def test_refuses_addresses_in_the_home_network(self):
+        for address in ("127.0.0.1", "192.168.1.1", "10.0.0.5", "169.254.169.254", "::1", "fe80::1%eth0", "fd00::1"):
+            with self.subTest(address), self.assertRaises(OSError):
+                self.connect_to(address)
+        self.connect_to("151.101.1.1")
+        self.connect_to("2a04:4e42::1")
+
+    def test_stays_on_https(self):
+        with self.assertRaises(ValueError):
+            trends.download("http://mag.test/a.jpg", 10)
+        redirect = trends._HttpsRedirects().redirect_request
+        request = trends.urllib.request.Request("https://mag.test/a")
+        with self.assertRaises(OSError):
+            redirect(request, None, 302, "Found", {}, "http://192.168.1.1/")
+        self.assertEqual(redirect(request, None, 302, "Found", {}, "https://img.test/a").full_url, "https://img.test/a")
+
+
 class RefreshTests(unittest.TestCase):
     PIECES = [{"kind": "top"}, {"kind": "bottom"}]
 
@@ -150,6 +178,20 @@ class RefreshTests(unittest.TestCase):
         self.assertIn("Dark denim", {l["title"] for l in looks})  # list number removed
         self.assertEqual(looks[0]["article"]["source"], "mag")
         self.assertEqual([p.name for p in self.cache.parent.iterdir()], ["looks.json"])
+
+    def test_an_interrupted_refresh_keeps_its_looks_and_carries_on_after_a_restart(self):
+        answers = iter([self.PIECES, self.PIECES])
+        with self.assertRaises(RuntimeError):
+            self.make("mag").refresh(lambda rgb: next(answers, None) or self.fail_analysis())
+        again = self.make("mag")
+        self.assertEqual(len(again.snapshot()["looks"]), 2)
+        self.assertIsNone(again.snapshot()["updated_at"])  # so it is due at once
+        again.refresh(lambda rgb: self.PIECES)
+        self.assertEqual(len(again.snapshot()["looks"]), 3)
+
+    @staticmethod
+    def fail_analysis():
+        raise RuntimeError("out of memory")
 
     def test_every_photo_is_looked_at_once(self):
         self.make("mag").refresh(lambda rgb: None)

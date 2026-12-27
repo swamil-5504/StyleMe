@@ -128,12 +128,14 @@ const asWorn = (piece: TrendPiece): StylistItem => ({
 
 /**
  * The best closet item for every piece. Each item is used once, strongest pairs first. `chosen` holds the user's own
- * picks (piece id → item id), which win over the automatic choice.
+ * picks (piece id → item id), which win over the automatic choice. `swaps: false` leaves out the search for stand-ins,
+ * which is most of the work, for lists of looks that only need `ownedCount`.
  */
 export function matchLook<T extends ClosetItem>(
   pieces: readonly TrendPiece[],
   closet: readonly T[],
   chosen: Readonly<Record<string, string>> = {},
+  { swaps: withSwaps = true }: { swaps?: boolean } = {},
 ): PieceMatch<T>[] {
   const options = pieces.map((piece) =>
     closet
@@ -165,6 +167,11 @@ export function matchLook<T extends ClosetItem>(
       .sort((a, b) => b.o.score - a.o.score || a.i - b.i)
       .forEach(({ i, o }) => take(i, o));
   };
+
+  if (!withSwaps) {
+    assign(options);
+    return pieces.map((piece, i) => ({ piece, best: best[i], options: options[i] }));
+  }
 
   // What else would go with the look, judged against the pieces as they will really be worn.
   const swapsFor = (i: number): Option<T>[] => {

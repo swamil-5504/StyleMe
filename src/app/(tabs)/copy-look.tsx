@@ -63,7 +63,7 @@ export default function CopyLook() {
         .filter((l) => !gender || l.gender === gender)
         .map((look) => ({
           look,
-          owned: ownedCount(matchLook(look.pieces, closet ?? [])),
+          owned: ownedCount(matchLook(look.pieces, closet ?? [], {}, { swaps: false })),
         })),
     [trends, gender, closet],
   );
