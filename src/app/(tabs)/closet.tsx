@@ -77,11 +77,15 @@ export default function Closet() {
           {items.length > 0 ? (
             <Pressable
               accessibilityRole="button"
+              accessibilityHint={selecting ? undefined : 'Choose clothes to delete or favourite'}
               onPress={() => setSelected(selecting ? null : new Set())}
               hitSlop={8}
               style={styles.textButton}>
               <AppText variant="bodyStrong">{selecting ? 'Done' : 'Select'}</AppText>
             </Pressable>
+          ) : null}
+          {items.length > 0 && !selecting ? (
+            <IconButton icon="trash" label="Delete clothes" onPress={() => setSelected(new Set())} />
           ) : null}
           <IconButton icon="plus" label="Add clothing" variant="filled" onPress={() => router.push('/clothing/add')} />
         </View>
@@ -152,32 +156,11 @@ export default function Closet() {
 
   return (
     <SafeAreaView edges={['top']} style={styles.root}>
-      <FlatList
-        data={visible}
-        keyExtractor={(i) => i.id}
-        numColumns={2}
-        columnWrapperStyle={styles.column}
-        contentContainerStyle={styles.list}
-        ListHeaderComponent={header}
-        ListEmptyComponent={empty}
-        keyboardDismissMode="on-drag"
-        keyboardShouldPersistTaps="handled"
-        renderItem={({ item }) => (
-          <ClothingCard
-            item={item}
-            width={cardWidth}
-            selecting={selecting}
-            selected={!!selected?.has(item.id)}
-            onPress={onPress}
-            onLongPress={onLongPress}
-            onToggleFavorite={onToggleFavorite}
-          />
-        )}
-      />
+      {/* Above the list, not at the bottom: the phone's tab bar would cover it there. */}
       {selecting ? (
         <View style={styles.selectionBar}>
           <AppText variant="bodyStrong" style={styles.selectionCount}>
-            {selectedIds.length} selected
+            {selectedIds.length ? `${selectedIds.length} selected` : 'Tap clothes to select'}
           </AppText>
           <Pressable
             accessibilityRole="button"
@@ -213,6 +196,28 @@ export default function Closet() {
           </Pressable>
         </View>
       ) : null}
+      <FlatList
+        data={visible}
+        keyExtractor={(i) => i.id}
+        numColumns={2}
+        columnWrapperStyle={styles.column}
+        contentContainerStyle={styles.list}
+        ListHeaderComponent={header}
+        ListEmptyComponent={empty}
+        keyboardDismissMode="on-drag"
+        keyboardShouldPersistTaps="handled"
+        renderItem={({ item }) => (
+          <ClothingCard
+            item={item}
+            width={cardWidth}
+            selecting={selecting}
+            selected={!!selected?.has(item.id)}
+            onPress={onPress}
+            onLongPress={onLongPress}
+            onToggleFavorite={onToggleFavorite}
+          />
+        )}
+      />
     </SafeAreaView>
   );
 }
@@ -229,10 +234,8 @@ const styles = StyleSheet.create({
   toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   toolbarButton: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: minTouchTarget },
   selectionBar: {
-    position: 'absolute',
-    left: spacing.lg,
-    right: spacing.lg,
-    bottom: spacing.lg,
+    marginHorizontal: spacing.lg,
+    marginTop: spacing.sm,
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,

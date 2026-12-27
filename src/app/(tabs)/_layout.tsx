@@ -2,6 +2,7 @@ import { NativeTabs } from 'expo-router/native-tabs';
 
 import { colors } from '@/theme/tokens';
 
+/** Five tabs is the most Android's tab bar can show: a new tab has to replace one. */
 export default function TabsLayout() {
   return (
     <NativeTabs
@@ -21,9 +22,9 @@ export default function TabsLayout() {
         <NativeTabs.Trigger.Label>AI Stylist</NativeTabs.Trigger.Label>
         <NativeTabs.Trigger.Icon sf="sparkles" md="auto_awesome" />
       </NativeTabs.Trigger>
-      <NativeTabs.Trigger name="saved">
-        <NativeTabs.Trigger.Label>Saved</NativeTabs.Trigger.Label>
-        <NativeTabs.Trigger.Icon sf={{ default: 'bookmark', selected: 'bookmark.fill' }} md="bookmark" />
+      <NativeTabs.Trigger name="copy-look">
+        <NativeTabs.Trigger.Label>Copy Look</NativeTabs.Trigger.Label>
+        <NativeTabs.Trigger.Icon sf={{ default: 'tshirt', selected: 'tshirt.fill' }} md="styler" />
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="profile">
         <NativeTabs.Trigger.Label>Profile</NativeTabs.Trigger.Label>

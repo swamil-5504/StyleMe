@@ -45,6 +45,8 @@ export default function RootLayout() {
           </Stack.Protected>
           <Stack.Protected guard={access === 'app'}>
             <Stack.Screen name="(tabs)" options={{ animation: 'fade' }} />
+            <Stack.Screen name="saved" options={{ ...stackedHeader, title: '' }} />
+            <Stack.Screen name="trend/[id]" options={{ ...stackedHeader, title: '' }} />
             <Stack.Screen name="preferences" options={stackedHeader} />
             <Stack.Screen name="settings" options={{ ...stackedHeader, title: 'Settings' }} />
             <Stack.Screen name="processing" options={{ ...stackedHeader, title: 'Photo processing' }} />

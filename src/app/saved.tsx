@@ -41,7 +41,7 @@ export default function Saved() {
   );
 
   return (
-    <Screen>
+    <Screen edges={[]}>
       <ScreenHeader overline="Collection" title="Saved outfits" />
       {isLoading ? null : outfits.length === 0 ? (
         <EmptyState

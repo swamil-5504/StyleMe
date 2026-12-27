@@ -4,6 +4,7 @@ import {
   type ProcessingConfig,
   type ProcessingMode,
   type ServerHealth,
+  type TrendsResponse,
 } from '@/services/processing/types';
 
 async function request<T>(
@@ -29,7 +30,9 @@ async function request<T>(
           ? 'No answer from your PC.'
           : path.startsWith('/v1/shop')
             ? 'The shop search took too long. Try again.'
-            : 'Your PC took too long to process the photo.',
+            : path === '/v1/trends'
+              ? 'Your PC took too long to answer.'
+              : 'Your PC took too long to process the photo.',
       );
     }
     console.warn('[processing] request failed', error);
@@ -63,6 +66,11 @@ async function request<T>(
 
 export function checkServer(config: Pick<ProcessingConfig, 'url' | 'token'>, timeoutMs = 8000): Promise<ServerHealth> {
   return request<ServerHealth>(config, '/v1/health', { method: 'GET' }, timeoutMs);
+}
+
+/** Trending looks the PC found on the web; `refreshing` means more are on the way. */
+export function fetchTrends(config: Pick<ProcessingConfig, 'url' | 'token'>): Promise<TrendsResponse> {
+  return request<TrendsResponse>(config, '/v1/trends', { method: 'GET' }, 20_000);
 }
 
 /** Sends one JPEG (base64) for background removal, garment extraction and tagging. */
