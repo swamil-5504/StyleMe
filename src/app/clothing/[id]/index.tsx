@@ -93,6 +93,19 @@ export default function ClothingDetail() {
     }
   }
 
+  function confirmDelete() {
+    confirmDestructive(
+      'Delete this item?',
+      `"${item!.name}" and its photo will be removed from your closet.`,
+      'Delete',
+      () =>
+        remove.mutate([item!.id], {
+          onSuccess: () => router.back(),
+          onError: () => setError('Could not delete the item.'),
+        }),
+    );
+  }
+
   function replacePhoto() {
     chooseOption('Replace photo', [
       ...(Platform.OS === 'web'
@@ -116,12 +129,15 @@ export default function ClothingDetail() {
         options={{
           title: '',
           headerRight: () => (
-            <IconButton
-              icon={item.isFavorite ? 'heart-fill' : 'heart'}
-              label={item.isFavorite ? 'Remove from favourites' : 'Add to favourites'}
-              color={item.isFavorite ? colors.accent : colors.text}
-              onPress={() => favorite.mutate({ ids: [item.id], favorite: !item.isFavorite })}
-            />
+            <View style={styles.headerActions}>
+              <IconButton icon="trash" label="Delete item" onPress={confirmDelete} disabled={remove.isPending} />
+              <IconButton
+                icon={item.isFavorite ? 'heart-fill' : 'heart'}
+                label={item.isFavorite ? 'Remove from favourites' : 'Add to favourites'}
+                color={item.isFavorite ? colors.accent : colors.text}
+                onPress={() => favorite.mutate({ ids: [item.id], favorite: !item.isFavorite })}
+              />
+            </View>
           ),
         }}
       />
@@ -221,23 +237,7 @@ export default function ClothingDetail() {
               router.navigate('/stylist');
             }}
           />
-          <Button
-            label="Delete item"
-            variant="ghost"
-            loading={remove.isPending}
-            onPress={() =>
-              confirmDestructive(
-                'Delete this item?',
-                `"${item.name}" and its photo will be removed from your closet.`,
-                'Delete',
-                () =>
-                  remove.mutate([item.id], {
-                    onSuccess: () => router.back(),
-                    onError: () => setError('Could not delete the item.'),
-                  }),
-              )
-            }
-          />
+          <Button label="Delete item" variant="ghost" loading={remove.isPending} onPress={confirmDelete} />
         </View>
       </ScrollView>
     </View>
@@ -246,6 +246,7 @@ export default function ClothingDetail() {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.background },
+  headerActions: { flexDirection: 'row' },
   content: { padding: spacing.xl, gap: spacing.xl, paddingBottom: spacing.xxxl },
   hero: { width: '100%', borderRadius: radius.xl, alignSelf: 'center' },
   heading: { gap: spacing.xs },

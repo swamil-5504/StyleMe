@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased (feature/copy-look)
+
+### Added
+- **Copy Look** tab, right of AI Stylist: current outfits worn by real people, found live in fashion magazines' public
+  feeds by the PC server (`GET /v1/trends`). No looks or photos are built into the app; every photo is loaded from the
+  magazine and shows a link to its article. Shows menswear or womenswear looks according to the
+  profile.
+- **Use my clothes**: the closest piece from the closet for every garment in the photo ("great match" / "close to
+  it"), or else a piece that goes with the look; alternatives can be swapped in. The outfit can be saved.
+- **Buy the look**: products the magazine lists with the photo, Google Lens on the photo, and shop searches per piece.
+- The last looks stay available on the phone while the PC is off.
+
+### Changed
+- Deleting clothes is easier to find: a bin button in My Closet and on every item. The selection bar moved to the top,
+  where the tab bar cannot cover it.
+- Saved is no longer in the bottom bar (Android allows five tabs). Saved outfits are kept and open from Home >
+  Shortcuts > Saved.
+
 ## Unreleased (feature/ai-stylist)
 
 ### Added

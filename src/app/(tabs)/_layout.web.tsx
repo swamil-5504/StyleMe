@@ -12,7 +12,7 @@ const tabs = [
   { name: 'home', href: '/home', label: 'Home' },
   { name: 'closet', href: '/closet', label: 'My Closet' },
   { name: 'stylist', href: '/stylist', label: 'AI Stylist' },
-  { name: 'saved', href: '/saved', label: 'Saved' },
+  { name: 'copy-look', href: '/copy-look', label: 'Copy Look' },
   { name: 'profile', href: '/profile', label: 'Profile' },
 ] as const;
 

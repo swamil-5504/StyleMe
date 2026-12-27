@@ -78,3 +78,31 @@ export function parsePairingCode(data: string): { url: string; token: string } |
     return null;
   }
 }
+
+/** One garment the server detected in a trend photo. */
+export type TrendPieceData = {
+  kind: Exclude<GarmentKind, 'item'>;
+  /** Left, top, width, height as fractions of the photo. */
+  box: [number, number, number, number];
+  tags: GarmentTags;
+  sample: { width: number; height: number; rgba: string };
+};
+
+/** An outfit photo from a fashion magazine's feed. Only its address is passed on; the photo stays at the source. */
+export type TrendLookData = {
+  id: string;
+  title: string;
+  gender: 'women' | 'men';
+  image: { url: string; width: number; height: number; alt: string };
+  article: { title: string; summary: string; url: string; source: string; published: string };
+  pieces: TrendPieceData[];
+  /** Products the article lists with the photo, with the magazine's own shop links. */
+  products: { title: string; brand: string; url: string; image: string | null }[];
+};
+
+export type TrendsResponse = {
+  looks: TrendLookData[];
+  updated_at: string | null;
+  refreshing: boolean;
+  error: string | null;
+};

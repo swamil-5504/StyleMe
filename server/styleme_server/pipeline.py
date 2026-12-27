@@ -200,16 +200,20 @@ class Pipeline:
     def _tag(self, garment: Garment) -> None:
         # Tag the garment alone: the wearer's other clothes in an on-model frame would confuse the classifier.
         image = imaging.compose_preview(garment.rgba) if garment.steps.get("view") == "on_model" else garment.preview
-        emb = self.tagger.embed_image(image)
+        garment.tags = self.tags(garment.kind, image)
+
+    def tags(self, kind: str, preview: np.ndarray, exclude: tuple[str, ...] = ()) -> dict:
+        """Category, pattern, material … of one garment on the catalogue backdrop. `exclude`: categories ruled out."""
+        emb = self.tagger.embed_image(preview)
         allowed = None
-        if garment.kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
-            groups = PARSER_GROUP_TO_CATEGORY_GROUPS[garment.kind]
-            allowed = {c for c, g in CATEGORY_GROUP.items() if g in groups}
+        if kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
+            groups = PARSER_GROUP_TO_CATEGORY_GROUPS[kind]
+            allowed = {c for c, g in CATEGORY_GROUP.items() if g in groups and c not in exclude}
         tags = {"category": self.tagger.score(emb, "category", top=3, allowed=allowed)}
         for attribute in ("pattern", "material", "sleeve", "fit"):
             tags[attribute] = self.tagger.score(emb, attribute, top=2)
         tags["style"] = self.tagger.score(emb, "style", top=3)
-        garment.tags = tags
+        return tags
 
     def process(
         self, rgb: np.ndarray, *, mode: str = "single", quality: str = "quality", enhance: bool = True,
