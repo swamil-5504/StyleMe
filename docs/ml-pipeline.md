@@ -42,12 +42,28 @@ app keeps in the iOS Keychain / Android Keystore.
 6. **Straighten** (`imaging.estimate_straightening`): search −20°…20° for the rotation that makes the silhouette most
    mirror-symmetric; apply only if symmetry ≥ 0.80 and improves by ≥ 0.03. Perspective is never warped: it cannot be
    estimated reliably from one garment mask, and warping would distort the garment.
-7. **Enhance** (optional): bilateral denoise, gentle CLAHE + unsharp mask on lightness only, with the garment's mean
-   lightness restored, so colour is unchanged. **Wrinkles are not removed**: doing so requires generating fabric,
-   which the product rules forbid.
-8. **Outputs** per garment: transparent PNG master (never flattened), 1024×1280 preview on #E9E9E9 with a soft
-   contact shadow (premultiplied-alpha resize: no fringes), 512×640 thumbnail, 64 px RGBA colour sample, and flags
-   (`partial` = runs off the photo, `low_resolution`, coverage).
+7. **Clean up** (optional, "Clean up image" setting):
+   - Single and flat-lay garments get the **studio finish** (`imaging.smooth_silhouette` + `imaging.studio_finish`):
+     a clean outline without fuzz or stray fibres, lint and pilling removed, the soft shading of creases flattened
+     with an edge-preserving filter (seams, prints and logos are protected, so creases are softened, not repainted),
+     even lighting, slightly fresher colour with the hue kept, deeper faded blacks and light sharpening. No fabric is
+     generated. The **Clean-up strength** setting (`finish`: `standard` or `strong`, parameters in
+     `imaging.FINISH_LEVELS`) decides how hard it works; Strong is for very creased or frizzy clothes and leaves the
+     weave texture smoother.
+   - Worn garments and the wearer get only the light `imaging.enhance` (bilateral denoise, gentle CLAHE + unsharp
+     mask on lightness, mean lightness restored), so skin and faces are never "ironed".
+8. **Outputs** per garment: transparent PNG master (never flattened), 1024×1280 preview on #E9E9E9, 512×640
+   thumbnail (resized from the preview), 64 px RGBA colour sample, and flags (`partial` = runs off the photo,
+   `low_resolution`, coverage, `finish`, `view`).
+   - The **master is always the garment alone** (it is what outfit boards lay side by side); the colour sample and
+     tags are taken from it.
+   - Single and flat-lay garments (`view: product`): the preview is the master on the backdrop with a soft contact
+     shadow (premultiplied-alpha resize: no fringes).
+   - Worn garments (`view: on_model`): the preview and thumbnail show the wearer, background removed, framed around
+     the garment like an on-model shop photo (`imaging.frame_window`, `imaging.compose_framed`; small items such as
+     shoes get more room). If the background matte covers < 70 % of the person the parser sees (it kept only a
+     print, or nothing), the parser's person region is added to it; if the frame still misses the garment, that
+     garment falls back to the product view, so no image is ever blank.
 9. **Tags** (`ml.Tagger`, FashionCLIP zero-shot): category (restricted to the parser group in worn mode), pattern,
    material, sleeve, fit, style, each a softmax over averaged prompt variants (`labels.py`).
 

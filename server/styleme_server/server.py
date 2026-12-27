@@ -96,7 +96,7 @@ class State:
 
 
 def garment_json(g) -> dict:
-    w, h, sample = imaging.color_sample(g.garment_rgba)  # colour of the garment only, not the wearer
+    w, h, sample = imaging.color_sample(g.rgba)  # the master is always the garment alone, never the wearer
     thumb = cv2.resize(g.preview, imaging.THUMB_SIZE, interpolation=cv2.INTER_AREA)
     return {
         "kind": g.kind,

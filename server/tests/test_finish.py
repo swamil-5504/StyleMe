@@ -6,6 +6,7 @@ import cv2
 import numpy as np
 
 from styleme_server import imaging
+from styleme_server import pipeline as pipeline_module
 from styleme_server.pipeline import Pipeline
 from tests.test_imaging import tee_mask
 
@@ -141,9 +142,16 @@ class FakeParser:
 
 
 class FakeSegmenter:
+    """The background matte. By default it covers the whole person; `box` narrows it (None: it finds nothing)."""
+
+    def __init__(self, box=(20, 380, 120, 280)):
+        self.box = box
+
     def probability(self, rgb):
         m = np.zeros(rgb.shape[:2], np.float32)
-        m[20:380, 120:280] = 1
+        if self.box:
+            y0, y1, x0, x1 = self.box
+            m[y0:y1, x0:x1] = 1
         return m
 
 
@@ -159,23 +167,66 @@ class FakeTagger:
         return []
 
 
+FACE, JACKET, JEANS = (200, 160, 130), (20, 20, 25), (40, 60, 140)
+
+
+def worn_photo():
+    rgb = np.full((400, 400, 3), 240, np.uint8)
+    rgb[20:80, 160:240] = FACE
+    rgb[80:230, 120:280] = JACKET
+    rgb[230:380, 140:260] = JEANS
+    return rgb
+
+
+def run_worn(segmenter=None):
+    pipeline = Pipeline(FakeTagger(), FakeParser(), {"fast": segmenter or FakeSegmenter()})
+    result = pipeline.process(worn_photo(), quality="fast")
+    return result, {g.kind: g for g in result.garments}
+
+
+def opaque_share(rgba):
+    return float((rgba[..., 3] > 128).mean())
+
+
+def near(pixels, colour, tol=30):
+    return (np.abs(pixels.astype(int) - colour).max(axis=-1) <= tol).mean()
+
+
 class WornPipelineTest(unittest.TestCase):
-    def test_worn_garments_show_the_wearer_but_sample_only_the_garment(self):
-        rgb = np.full((400, 400, 3), 240, np.uint8)
-        rgb[20:80, 160:240] = (200, 160, 130)  # face
-        rgb[80:230, 120:280] = (20, 20, 25)  # black jacket
-        rgb[230:380, 140:260] = (40, 60, 140)  # blue jeans
-        tagger = FakeTagger()
-        result = Pipeline(tagger, FakeParser(), {"fast": FakeSegmenter()}).process(rgb, quality="fast")
+    def test_preview_shows_the_wearer_but_master_is_only_the_garment(self):
+        result, by_kind = run_worn()
         self.assertEqual(result.mode, "worn")
-        top = next(g for g in result.garments if g.kind == "top")
+        top, bottom = by_kind["top"], by_kind["bottom"]
         self.assertEqual(top.steps["view"], "on_model")
-        self.assertAlmostEqual(top.rgba.shape[1] / top.rgba.shape[0], 0.8, places=2)
-        # The frame shows more than the jacket (some of the wearer's jeans/face), the cut-out only the jacket.
-        self.assertGreater((top.rgba[..., 3] > 128).sum(), (top.cutout[..., 3] > 128).sum())
-        solid = top.garment_rgba[top.garment_rgba[..., 3] > 250][:, :3]
-        self.assertLess(solid.mean(), 40)  # colour sample is the black jacket, not the jeans
         self.assertEqual(top.preview.shape, (1280, 1024, 3))
+        # The on-model preview includes the wearer: the jeans below the jacket are in the top's frame.
+        self.assertGreater(near(top.preview, JEANS), 0.02)
+        # The master (used by outfit boards) is the garment alone: no face, no jeans, mostly opaque.
+        for garment, own, others in ((top, JACKET, (FACE, JEANS)), (bottom, JEANS, (FACE, JACKET))):
+            solid = garment.rgba[garment.rgba[..., 3] > 128][:, :3]
+            self.assertGreater(opaque_share(garment.rgba), 0.7)
+            self.assertGreater(near(solid, own), 0.95)
+            for other in others:
+                self.assertLess(near(solid, other), 0.01)
+
+    def test_matte_that_keeps_only_a_print_still_gives_full_garments(self):
+        # The background model kept only a small patch on the jacket (a print or logo), as it can on real photos.
+        for segmenter in (FakeSegmenter(box=(140, 170, 180, 220)), FakeSegmenter(box=None)):
+            with self.subTest(matte=segmenter.box):
+                _, by_kind = run_worn(segmenter)
+                self.assertEqual(set(by_kind), {"top", "bottom"})
+                for kind in ("top", "bottom"):
+                    garment = by_kind[kind]
+                    self.assertGreater(opaque_share(garment.rgba), 0.7, kind)  # master not blank
+                    # Preview not a blank frame: the garment is visible on it, not just the backdrop.
+                    own = JACKET if kind == "top" else JEANS
+                    self.assertGreater(near(garment.preview, own), 0.2, kind)
+
+    def test_falls_back_to_product_cutout_when_frame_would_miss_the_garment(self):
+        person = np.zeros((400, 400, 4), np.uint8)  # a wearer matte that covers nothing
+        alpha = np.zeros((400, 400), np.float32)
+        alpha[80:230, 120:280] = 1
+        self.assertIsNone(pipeline_module._on_model(person, worn_photo(), alpha, "top", enhance=True))
 
 
 if __name__ == "__main__":
