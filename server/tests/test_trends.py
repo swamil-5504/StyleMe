@@ -3,10 +3,9 @@
 import os
 import tempfile
 import time
-import unittest
+import unittest.mock
 from email.utils import formatdate
 from pathlib import Path
-from unittest import mock
 
 import cv2
 import numpy as np
@@ -162,7 +161,7 @@ class RefreshTests(unittest.TestCase):
 
     def test_refreshes_only_when_due_and_reports_no_internet(self):
         service = self.make("down")
-        with mock.patch.object(trends, "threading") as threading:
+        with unittest.mock.patch.object(trends, "threading") as threading:
             thread = threading.Thread
             service.refresh_if_due(lambda rgb: None)
             service.refresh_if_due(lambda rgb: None)  # already running
@@ -177,9 +176,9 @@ class RefreshTests(unittest.TestCase):
     def test_refresh_interval_setting(self):
         service = self.make("mag")
         service.refresh(lambda rgb: None)
-        with mock.patch.object(trends, "threading") as threading:
+        with unittest.mock.patch.object(trends, "threading") as threading:
             thread = threading.Thread
-            with mock.patch.dict(os.environ, {"TRENDS_REFRESH_HOURS": "1"}):
+            with unittest.mock.patch.dict(os.environ, {"TRENDS_REFRESH_HOURS": "1"}):
                 service.refresh_if_due(lambda rgb: None)
                 thread.assert_not_called()
                 service._updated -= 3700

@@ -13,7 +13,7 @@ Tracking issue: #3. Branch protection settings: [BRANCH_PROTECTION.md](BRANCH_PR
 | `pr-validation.yml`   | PR to `main`: opened, new commits, reopened    | Runs every check in `checks.yml`. **`PR gate`** is green only if all of them passed.                                                       |
 | `main-validation.yml` | push to `main` (merged PRs), manual            | Repeats every check on `main`. **`Main is healthy`** turns red if `main` broke.                                                            |
 | `checks.yml`          | called by the two above                        | The mandatory checks themselves (table below).                                                                                             |
-| `security.yml`        | PR, push to `main`, Mondays 06:00 UTC, manual  | Dependency review, dependency change review, npm audit, secret scan (gitleaks), CodeQL.                                                    |
+| `security.yml`        | PR, push to `main`, Mondays 06:00 UTC, manual  | Dependency review, dependency change review, npm audit, secret scan (gitleaks).                                                            |
 | `release.yml`         | after a **successful** Main validation, manual | Creates a **draft** GitHub release for a new version. Can optionally start an EAS preview build. Never publishes or submits to the stores. |
 
 ### Mandatory checks (`checks.yml`)
@@ -133,8 +133,7 @@ generated (Continuous Native Generation).
 - **npm audit** fails on critical advisories. The existing high advisories sit in Expo's build tooling
   (`plist`, `xcode`, `@expo/config`) and in `jsdom` (test-only), and clear with an Expo SDK upgrade. They are
   reported in the job summary. New ones are blocked by dependency review.
-- **Secret scan** (gitleaks) checks the whole history. **CodeQL** scans JS/TS and Python and reports in
-  Security → Code scanning.
+- **Secret scan** (gitleaks) checks the whole history.
 
 ## Releases and EAS
 

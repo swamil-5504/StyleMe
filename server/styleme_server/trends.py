@@ -369,7 +369,7 @@ class Trends:
             if saved.get("version") == CACHE_VERSION:
                 self._looks, self._rejected, self._updated = saved["looks"], saved["rejected"], saved["updated"]
         except (OSError, ValueError, KeyError):
-            pass
+            pass  # no cache yet, or not readable: the next refresh writes a new one
 
     def snapshot(self) -> dict:
         with self._lock:
