@@ -10,7 +10,15 @@ import {
 } from '@/database/repositories/wardrobeRepository';
 import { groupOf } from '@/features/wardrobe/catalog';
 import type { ClothingItem, ValidDraft } from '@/features/wardrobe/model';
-import { analysePhoto, analysePrepared, type Candidate, type PhotoAnalysis } from '@/features/wardrobe/photoAnalysis';
+import {
+  NO_KNOWLEDGE,
+  analysePhoto,
+  analysePrepared,
+  type Candidate,
+  type PhotoAnalysis,
+  type WardrobeKnowledge,
+} from '@/features/wardrobe/photoAnalysis';
+import { decodeEmbedding } from '@/ml/embeddings/embedding';
 import { deleteImageFiles, loadStoredPhoto, storeItemImages } from '@/services/images/imageStore';
 import type { PickedPhoto } from '@/services/images/types';
 import { useProcessingConfig } from '@/services/processing/settingsStore';
@@ -53,6 +61,41 @@ function useInvalidate() {
   return () => client.invalidateQueries({ queryKey: wardrobeKey(userId) });
 }
 
+/**
+ * The user's saved items as labelled examples (for learning from their corrections) and as owned clothes (for
+ * "similar to something you own"). Items saved before embeddings existed, or without the PC server, are skipped.
+ */
+export async function loadWardrobeKnowledge(userId: string | null): Promise<WardrobeKnowledge> {
+  if (!userId) return NO_KNOWLEDGE;
+  try {
+    const rows = await (await repository()).listEmbedded(userId);
+    const knowledge: WardrobeKnowledge = { examples: [], owned: [] };
+    for (const r of rows) {
+      const embedding = decodeEmbedding(r.embedding);
+      if (!embedding) continue;
+      knowledge.examples.push({
+        embedding,
+        values: { category: r.category, pattern: r.pattern, material: r.material },
+      });
+      knowledge.owned.push({ id: r.id, name: r.name, category: r.category, primaryColor: r.primaryColor, embedding });
+    }
+    return knowledge;
+  } catch (error) {
+    console.warn('[wardrobe] could not load embeddings', error); // never block adding clothes
+    return NO_KNOWLEDGE;
+  }
+}
+
+/** Stores a saved candidate's embedding. Failures are logged, never surfaced: the item itself is already saved. */
+async function storeEmbedding(owner: string, id: string, candidate: Candidate, replace: boolean) {
+  if (!candidate.embedding && !replace) return;
+  try {
+    await (await repository()).setEmbedding(owner, id, candidate.embedding);
+  } catch (error) {
+    console.warn('[wardrobe] could not store embedding', error);
+  }
+}
+
 /** The processing record to store for a saved candidate. */
 function jobFor(analysis: PhotoAnalysis, candidate: Candidate): JobInput {
   if (candidate.processed) return { id: Crypto.randomUUID(), stage: 'processed', status: 'completed' };
@@ -79,13 +122,16 @@ export function useAddClothing() {
       const owner = requireUser(userId);
       const id = Crypto.randomUUID();
       const images = await storeItemImages(id, analysis.photo, candidate.processed);
+      let created: ClothingItem;
       try {
         const confidence = candidate.classification.category ? candidate.classification.categoryConfidence : null;
-        return await (await repository()).createItem(owner, id, draft, images, jobFor(analysis, candidate), confidence);
+        created = await (await repository()).createItem(owner, id, draft, images, jobFor(analysis, candidate), confidence);
       } catch (error) {
         deleteImageFiles(pathsOf(images));
         throw error;
       }
+      await storeEmbedding(owner, id, candidate, false);
+      return created;
     },
     onSuccess: invalidate,
   });
@@ -127,6 +173,7 @@ async function applyNewImages(owner: string, item: ClothingItem, analysis: Photo
     deleteImageFiles(pathsOf(images));
     throw error;
   }
+  await storeEmbedding(owner, item.id, candidate, true); // new photo: its embedding, or none (never the old one)
   return { processed: !!candidate.processed, error: analysis.error };
 }
 

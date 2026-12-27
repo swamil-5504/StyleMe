@@ -133,42 +133,35 @@ CLIP_MEAN = np.array([0.48145466, 0.4578275, 0.40821073], np.float32)
 CLIP_STD = np.array([0.26862954, 0.26130258, 0.27577711], np.float32)
 
 
-class Tagger:
-    """Zero-shot attribute scoring with FashionCLIP: compares the garment image with text descriptions."""
+def _normalise(x: np.ndarray) -> np.ndarray:
+    return x / np.linalg.norm(x, axis=-1, keepdims=True)
 
-    def __init__(self, prompts: dict[str, dict[str, list[str]]]):
+
+class _FashionCLIP:
+    """FashionCLIP (CLIP ViT-B/32): one ONNX graph for text and image, 77-token BPE, centre crop."""
+
+    temperature = 100.0  # CLIP's logit scale
+
+    def __init__(self):
         onnx_path, tokenizer_path = models.ensure(models.TAGGER)
         self._session = _session(onnx_path)
         self._tokenizer = Tokenizer.from_file(str(tokenizer_path))
-        self._tokenizer.enable_padding(pad_id=self._pad_id(), pad_token="<|endoftext|>")
+        pad = self._tokenizer.token_to_id("<|endoftext|>") or 0
+        self._tokenizer.enable_padding(pad_id=pad, pad_token="<|endoftext|>")
         self._tokenizer.enable_truncation(77)
-        self._lock = threading.Lock()
         self._blank = np.zeros((1, 3, 224, 224), np.float32)
-        self.attributes: dict[str, tuple[list[str], np.ndarray, list[int]]] = {}
-        for attribute, options in prompts.items():
-            ids, texts, owners = list(options), [], []
-            for index, option in enumerate(ids):
-                for text in options[option]:
-                    texts.append(text)
-                    owners.append(index)
-            self.attributes[attribute] = (ids, self._embed_texts(texts), owners)
-
-    def _pad_id(self) -> int:
-        return self._tokenizer.token_to_id("<|endoftext|>") or 0
 
     def _run(self, input_ids, attention_mask, pixels):
-        with self._lock:
-            return self._session.run(
-                ["text_embeds", "image_embeds"],
-                {"input_ids": input_ids, "attention_mask": attention_mask, "pixel_values": pixels},
-            )
+        return self._session.run(
+            ["text_embeds", "image_embeds"],
+            {"input_ids": input_ids, "attention_mask": attention_mask, "pixel_values": pixels},
+        )
 
-    def _embed_texts(self, texts: list[str]) -> np.ndarray:
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
         enc = self._tokenizer.encode_batch(texts)
         ids = np.array([e.ids for e in enc], np.int64)
         mask = np.array([e.attention_mask for e in enc], np.int64)
-        text, _ = self._run(ids, mask, self._blank)
-        return text / np.linalg.norm(text, axis=1, keepdims=True)
+        return self._run(ids, mask, self._blank)[0]
 
     def embed_image(self, rgb: np.ndarray) -> np.ndarray:
         h, w = rgb.shape[:2]
@@ -178,18 +171,85 @@ class Tagger:
         crop = resized[y0 : y0 + 224, x0 : x0 + 224].astype(np.float32) / 255.0
         pixels = ((crop - CLIP_MEAN) / CLIP_STD).transpose(2, 0, 1)[None]
         enc = self._tokenizer.encode("a photo")
-        _, image = self._run(np.array([enc.ids], np.int64), np.array([enc.attention_mask], np.int64), pixels)
-        return image[0] / np.linalg.norm(image[0])
+        return self._run(np.array([enc.ids], np.int64), np.array([enc.attention_mask], np.int64), pixels)[1][0]
+
+
+_PUNCTUATION = str.maketrans("", "", "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+class _FashionSigLIP:
+    """Marqo-FashionSigLIP (ViT-B/16 SigLIP, Apache-2.0): separate vision and text graphs, 64-token T5
+    SentencePiece (the tokenizer file pads and truncates), whole image squashed to 224x224, mean/std 0.5.
+
+    Text is cleaned like open_clip's "canonicalize" (lower case, no punctuation, single spaces), as in training.
+    """
+
+    temperature = 100.0  # softmax sharpness over options, as for CLIP (see eval/README.md)
+
+    def __init__(self):
+        vision, text, tokenizer = models.ensure(models.TAGGER_SIGLIP)
+        self._vision = _session(vision)
+        self._text = _session(text)
+        self._tokenizer = Tokenizer.from_file(str(tokenizer))
+
+    @staticmethod
+    def clean(text: str) -> str:
+        return " ".join(text.lower().translate(_PUNCTUATION).split())
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        enc = self._tokenizer.encode_batch([self.clean(t) for t in texts])
+        return self._text.run(None, {"input_ids": np.array([e.ids for e in enc], np.int64)})[0]
+
+    def embed_image(self, rgb: np.ndarray) -> np.ndarray:
+        x = cv2.resize(rgb, (224, 224), interpolation=cv2.INTER_CUBIC).astype(np.float32) / 255.0
+        pixels = ((x - 0.5) / 0.5).transpose(2, 0, 1)[None]
+        return self._vision.run(None, {"pixel_values": pixels})[0][0]
+
+
+TAGGER_BACKENDS = ("siglip", "fashion-clip")
+TAGGER_MODEL_KEYS = {"siglip": models.TAGGER_SIGLIP.key, "fashion-clip": models.TAGGER.key}
+
+
+class Tagger:
+    """Zero-shot attribute scoring: compares the garment image with text descriptions of each option.
+
+    Backends: "siglip" (Marqo-FashionSigLIP, default) and "fashion-clip" (the original FashionCLIP). Both are free,
+    permissively licensed models. On a 390-photo product sample SigLIP was slightly more accurate (category top-1
+    78.5 % vs 77.2 %, top-3 99.2 % vs 97.4 %); see eval/README.md.
+    """
+
+    def __init__(self, prompts: dict[str, dict[str, list[str]]], backend: str = "siglip"):
+        if backend not in TAGGER_BACKENDS:
+            raise ValueError(f"unknown tagger backend {backend!r}; choose one of {TAGGER_BACKENDS}")
+        self.backend = backend
+        self.model_key = TAGGER_MODEL_KEYS[backend]  # embeddings from different models must never be compared
+        self._model = _FashionCLIP() if backend == "fashion-clip" else _FashionSigLIP()
+        self._lock = threading.Lock()
+        self.attributes: dict[str, tuple[list[str], np.ndarray, list[int]]] = {}
+        for attribute, options in prompts.items():
+            ids, texts, owners = list(options), [], []
+            for index, option in enumerate(ids):
+                for text in options[option]:
+                    texts.append(text)
+                    owners.append(index)
+            with self._lock:
+                embedded = _normalise(self._model.embed_texts(texts))
+            self.attributes[attribute] = (ids, embedded, owners)
+
+    def embed_image(self, rgb: np.ndarray) -> np.ndarray:
+        """L2-normalised image embedding (also used for similarity search and learning from corrections)."""
+        with self._lock:
+            return _normalise(self._model.embed_image(rgb))
 
     def score(
         self, image_embedding: np.ndarray, attribute: str, top: int = 3, allowed: set[str] | None = None
     ) -> list[dict]:
-        """Softmax over options (averaging prompt variants), CLIP's logit scale of 100. Returns top options.
+        """Softmax over options (averaging prompt variants) at the backend's temperature. Returns top options.
 
         `allowed` restricts the options (e.g. only shoe categories when the parser already found shoes).
         """
         ids, text, owners = self.attributes[attribute]
-        sims = text @ image_embedding * 100.0
+        sims = text @ image_embedding * self._model.temperature
         per_option = np.full(len(ids), -np.inf)
         for option in range(len(ids)):
             if allowed is not None and ids[option] not in allowed:

@@ -1,5 +1,29 @@
 import type { Database } from '@/database/types';
 import type { ClothingItem, ValidDraft } from '@/features/wardrobe/model';
+import type { EncodedEmbedding } from '@/ml/embeddings/embedding';
+
+/** An item with a stored garment embedding, and the attribute values the user confirmed for it. */
+export type EmbeddedItem = {
+  id: string;
+  name: string;
+  category: string;
+  primaryColor: string | null;
+  pattern: string | null;
+  material: string | null;
+  embedding: EncodedEmbedding;
+};
+
+type EmbeddedRow = {
+  id: string;
+  name: string;
+  category: string;
+  primary_color: string | null;
+  pattern: string | null;
+  material: string | null;
+  model: string;
+  dims: number;
+  vector: string;
+};
 
 /** Image files for an item, as paths relative to the app's document directory. */
 export type ItemImages = {
@@ -285,6 +309,55 @@ export function createWardrobeRepository(db: Database) {
         userId,
         id,
       );
+    },
+
+    /**
+     * Stores (or replaces) the garment embedding of one of the user's items. A null embedding removes the stored
+     * one, e.g. after the photo was replaced by one the server did not embed, so a stale vector never lingers.
+     */
+    async setEmbedding(userId: string, id: string, embedding: EncodedEmbedding | null): Promise<void> {
+      const owned = await db.getFirstAsync<{ id: string }>(
+        'SELECT id FROM clothing_items WHERE id = ? AND user_id = ?',
+        id,
+        userId,
+      );
+      if (!owned) throw new Error('Item not found');
+      if (!embedding) {
+        await db.runAsync('DELETE FROM item_embeddings WHERE clothing_item_id = ?', id);
+        return;
+      }
+      await db.runAsync(
+        `INSERT INTO item_embeddings (clothing_item_id, model, dims, vector) VALUES (?, ?, ?, ?)
+         ON CONFLICT (clothing_item_id) DO UPDATE SET
+           model = excluded.model, dims = excluded.dims, vector = excluded.vector, created_at = ${NOW}`,
+        id,
+        embedding.model,
+        embedding.dims,
+        embedding.f16,
+      );
+    },
+
+    /**
+     * The user's items that have an embedding, with the values they currently hold: edits made later (a corrected
+     * category) are what the app learns from. Callers compare only vectors of the same model.
+     */
+    async listEmbedded(userId: string): Promise<EmbeddedItem[]> {
+      const rows = await db.getAllAsync<EmbeddedRow>(
+        `SELECT c.id, c.name, c.category, c.primary_color, c.pattern, c.material, e.model, e.dims, e.vector
+           FROM item_embeddings e JOIN clothing_items c ON c.id = e.clothing_item_id
+          WHERE c.user_id = ?
+          ORDER BY c.created_at, c.id`,
+        userId,
+      );
+      return rows.map((r) => ({
+        id: r.id,
+        name: r.name,
+        category: r.category,
+        primaryColor: r.primary_color,
+        pattern: r.pattern,
+        material: r.material,
+        embedding: { model: r.model, dims: r.dims, f16: r.vector },
+      }));
     },
 
     /** All image paths owned by a user (used when deleting their on-device data). */

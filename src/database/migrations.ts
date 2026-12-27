@@ -167,6 +167,23 @@ export const migrations: Migration[] = [
       CREATE INDEX idx_outfit_extras_outfit ON outfit_extras (outfit_id);
     `,
   },
+  {
+    version: 5,
+    name: 'item_embeddings',
+    sql: `
+      -- The tagger's image embedding of an item's garment (float16, base64), computed on the user's own PC. Used on
+      -- the phone to learn from the user's saved and corrected items and to spot clothes they already own. Only
+      -- vectors from the same model are ever compared, so the model is stored with each one.
+      CREATE TABLE item_embeddings (
+        clothing_item_id TEXT PRIMARY KEY NOT NULL REFERENCES clothing_items (id) ON DELETE CASCADE,
+        model TEXT NOT NULL,
+        dims INTEGER NOT NULL CHECK (dims > 0),
+        vector TEXT NOT NULL,
+        created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))
+      );
+      CREATE INDEX idx_item_embeddings_model ON item_embeddings (model);
+    `,
+  },
 ];
 
 export const LATEST_SCHEMA_VERSION = migrations[migrations.length - 1].version;

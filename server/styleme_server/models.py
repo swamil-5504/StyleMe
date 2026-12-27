@@ -75,7 +75,23 @@ TAGGER = ModelSpec(
     ),
 )
 
-ALL_MODELS = (SEGMENTATION, FAST_SEGMENTATION, GARMENT_PARSER, TAGGER)
+MARQO = f"{HF}/Marqo/marqo-fashionSigLIP/resolve/main"
+
+TAGGER_SIGLIP = ModelSpec(
+    key="fashion-siglip",
+    title="Marqo-FashionSigLIP (SigLIP ViT-B/16 fine-tuned on fashion products), ONNX from Marqo",
+    license="Apache-2.0",
+    source="https://huggingface.co/Marqo/marqo-fashionSigLIP",
+    files=(
+        ModelFile("fashion-siglip-vision.onnx", f"{MARQO}/onnx/vision_model.onnx", 354),
+        ModelFile("fashion-siglip-text.onnx", f"{MARQO}/onnx/text_model.onnx", 421),
+        ModelFile("fashion-siglip-tokenizer.json", f"{MARQO}/tokenizer.json", 3),
+    ),
+)
+
+# Downloaded at startup. FashionCLIP (TAGGER) is optional: only fetched when the server runs with --tagger fashion-clip.
+ALL_MODELS = (SEGMENTATION, FAST_SEGMENTATION, GARMENT_PARSER, TAGGER_SIGLIP)
+OPTIONAL_MODELS = (TAGGER,)
 
 
 def _download(file: ModelFile) -> Path:

@@ -1,7 +1,7 @@
 """Real-model smoke tests: download every ONNX model, load it and run inference on a synthetic photo.
 
 These do NOT mock anything: a pass means the model files are reachable, load in onnxruntime and produce outputs
-with the shapes and value ranges the pipeline relies on. They need ~1.1 GB of downloads, so they run only when
+with the shapes and value ranges the pipeline relies on. They need ~1.3 GB of downloads, so they run only when
 STYLEME_MODEL_SMOKE=1 (CI caches server/models between runs).
 
     $env:STYLEME_MODEL_SMOKE = "1"; python -m unittest tests.test_models_smoke -v      # PowerShell, from server/
@@ -80,6 +80,17 @@ class ModelSmokeTest(unittest.TestCase):
                 self.assertIn(entry["id"], options)
                 self.assertGreaterEqual(entry["p"], 0.0)
                 self.assertLessEqual(entry["p"], 1.0)
+
+    def test_tagger_understands_the_photo(self):
+        # Wrong preprocessing or tokenisation gives near-random scores; a working model calls a blue tee a top.
+        from styleme_server.labels import CATEGORY_GROUP, PROMPTS
+        from styleme_server.ml import Tagger
+
+        tagger = Tagger(PROMPTS)
+        emb = tagger.embed_image(self.photo)
+        best = tagger.score(emb, "category", top=1)[0]["id"]
+        self.assertEqual(CATEGORY_GROUP[best], "tops", best)
+        self.assertEqual(emb.shape, (768,))  # FashionSigLIP embedding size, which the app stores
 
     def test_inference_rejects_malformed_input(self):
         from styleme_server.ml import Segmenter

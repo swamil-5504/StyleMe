@@ -64,8 +64,18 @@ app keeps in the iOS Keychain / Android Keystore.
      shoes get more room). If the background matte covers < 70 % of the person the parser sees (it kept only a
      print, or nothing), the parser's person region is added to it; if the frame still misses the garment, that
      garment falls back to the product view, so no image is ever blank.
-9. **Tags** (`ml.Tagger`, FashionCLIP zero-shot): category (restricted to the parser group in worn mode), pattern,
-   material, sleeve, fit, style, each a softmax over averaged prompt variants (`labels.py`).
+   - The 64 px **colour sample** has the room light's colour cast removed (`imaging.white_balance_gains`): the light's
+     colour is estimated from the near-neutral background pixels around the garment (shades-of-grey, p = 6, in
+     linear light), strongly coloured surfaces and clipped highlights are ignored, and gains are capped at -20 % /
+     +25 %. No clear cast (or a pure-white studio backdrop) means no change. The stored images keep the colours as
+     photographed; only the colour naming uses the corrected sample. `steps.white_balance` reports the gains.
+9. **Tags** (`ml.Tagger`, Marqo-FashionSigLIP zero-shot by default; `--tagger fashion-clip` for FashionCLIP):
+   category (restricted to the parser group in worn mode), pattern, material, sleeve, fit, style, each a softmax over
+   averaged prompt variants (`labels.py`). Tagging uses the garment alone, never the on-model frame.
+10. **Embedding**: the tagger's L2-normalised image embedding of the garment (768 values for FashionSigLIP) is
+    returned as float16 base64 with its model key (`embedding: {model, dims, f16}`). The app stores it per item.
+
+Accuracy is measured with `server/eval` (see [server/eval/README.md](../server/eval/README.md)) instead of by eye.
 
 ## On the phone (src/ml)
 
@@ -76,6 +86,16 @@ app keeps in the iOS Keychain / Android Keystore.
 - `classification/ruleClassifier.ts` (`ClothingClassifier`): turns tags + colours into catalogue values. Answers below
   a threshold are dropped or marked "Please check"; formality and seasons come from transparent category, style and
   material rules. The category confidence is stored as `classification_confidence`.
+- `embeddings/personalTagger.ts`: **learns from the user's own wardrobe**. Every saved item (with the category,
+  pattern and material the user confirmed or corrected, as they are now) is a labelled example. The 7 most similar
+  saved items vote on a new garment's attributes; the vote is blended with the zero-shot tags, up to 70 % weight once
+  60 labelled items exist. On 390 product photos this lifted category accuracy from 79 % to 84 % with 5 items per
+  category and 89 % with 10, and was never worse than zero-shot.
+- `embeddings/similarItems.ts`: **"Looks similar to … in your closet"** when a new garment has the same category and
+  main colour as an owned item and a cosine similarity ≥ 0.92. Shown on the add screen; saving is never blocked.
+- Embeddings live in the `item_embeddings` table (migration 5), one per item, deleted with the item and replaced (or
+  removed) when its photo is replaced. Vectors from different models are never compared. Everything stays on the
+  phone; nothing is sent anywhere.
 
 ## Model choice
 
@@ -86,7 +106,9 @@ app keeps in the iOS Keychain / Android Keystore.
 | U²-Net (Apache-2.0) | Older, softer edges than IS-Net | Not used |
 | RMBG-1.4 | CC BY-NC licence (non-commercial) | Excluded |
 | SegFormer-B2 clothes | Separates upper clothes, pants, skirt, dress, shoes, bag, hat, scarf on people | Used for outfit photos; licence restricts to personal use |
-| FashionCLIP (MIT) | Correct category on all evaluation garments except one ambiguous worn bottom | Used for tags |
+| Marqo-FashionSigLIP (Apache-2.0) | 78.5 % category top-1, 99.2 % top-3 on 390 product photos; ~170 ms | Used for tags and embeddings (default) |
+| FashionCLIP (MIT) | 77.2 % top-1, 97.4 % top-3 on the same photos; ~70 ms | Optional (`--tagger fashion-clip`) |
+| Marqo-FashionSigLIP int8 | Same accuracy, not faster on a laptop CPU | Not used |
 
 Evaluation set: freely licensed Wikimedia Commons photos (product tee, tee worn, shirt on a hanger, two full-body
 outfit photos, close-up jeans). Known failure: when a garment fills the entire frame (close-up), the salient model
@@ -97,4 +119,9 @@ can keep only a detail such as a label; the app shows the result and the origina
 - Upper-body layers (a jacket over a tee) come out as one "top": the parser has a single upper-clothes label.
 - Parts of a worn garment hidden by arms, hair or a bag are not recreated.
 - Small garments in large scenes are soft (flagged "low resolution").
-- Mid-blue denim with deep folds can be named "navy"; the colour is editable.
+- Mid-blue denim with deep folds can be named "navy"; the colour is editable. Colour casts from room light are now
+  removed before naming, which helps most under warm bulbs.
+- All models are free to download and use. All are permissively licensed (MIT / Apache-2.0) **except the SegFormer
+  clothes parser**, whose training data (ATR) limits it to personal, non-commercial use. Replacing it (for example
+  with an open-vocabulary detector plus SAM 2, both Apache-2.0) is the planned next step; it would also split layered
+  tops into separate garments.

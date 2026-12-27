@@ -34,6 +34,10 @@ class Garment:
     preview: np.ndarray  # RGB on the catalogue backdrop (for worn garments: the on-model frame)
     steps: dict = field(default_factory=dict)
     tags: dict = field(default_factory=dict)
+    # L2-normalised image embedding of the garment alone (the app uses it to learn from corrections and to find
+    # similar clothes), and the colour-cast gains of the photo's light (applied to the colour sample only).
+    embedding: np.ndarray | None = None
+    white_balance: tuple[float, float, float] | None = None
 
 
 @dataclass
@@ -200,11 +204,15 @@ class Pipeline:
     def _tag(self, garment: Garment) -> None:
         # Tag the garment alone: the wearer's other clothes in an on-model frame would confuse the classifier.
         image = imaging.compose_preview(garment.rgba) if garment.steps.get("view") == "on_model" else garment.preview
-        garment.tags = self.tags(garment.kind, image)
+        garment.embedding = self.tagger.embed_image(image)  # kept: the app learns from it and finds similar items
+        garment.tags = self.tags(garment.kind, image, embedding=garment.embedding)
 
-    def tags(self, kind: str, preview: np.ndarray, exclude: tuple[str, ...] = ()) -> dict:
-        """Category, pattern, material … of one garment on the catalogue backdrop. `exclude`: categories ruled out."""
-        emb = self.tagger.embed_image(preview)
+    def tags(
+        self, kind: str, preview: np.ndarray, exclude: tuple[str, ...] = (), embedding: np.ndarray | None = None
+    ) -> dict:
+        """Category, pattern, material … of one garment on the catalogue backdrop. `exclude`: categories ruled out.
+        `embedding`: the image's embedding when the caller already has it (saves running the model twice)."""
+        emb = self.tagger.embed_image(preview) if embedding is None else embedding
         allowed = None
         if kind in PARSER_GROUP_TO_CATEGORY_GROUPS:
             groups = PARSER_GROUP_TO_CATEGORY_GROUPS[kind]
@@ -275,7 +283,12 @@ class Pipeline:
                 alpha = imaging.refine_alpha(rgb, _closeup_aware(matte, probs), trim_thin=True)
                 garments.append(_finish(rgb, alpha, "item", enhance=enhance, straighten=straighten, finish=finish))
         lap("refine")
+        # The room light's colour, judged from the background around everything that was found.
+        foreground = matte if not person else np.maximum(matte, 1 - probs[0])
+        gains = imaging.white_balance_gains(rgb, foreground)
         for g in garments:
+            g.white_balance = gains
+            g.steps["white_balance"] = list(gains) if gains else None
             self._tag(g)
         lap("tag")
         order = ["top", "dress", "bottom", "shoes", "item", "hat", "bag", "scarf"]

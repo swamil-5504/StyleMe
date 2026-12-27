@@ -1,6 +1,9 @@
 import { ruleClassifier } from '@/ml/classification/ruleClassifier';
 import type { Classification } from '@/ml/classification/types';
 import { extractColors, type ColorAnalysis } from '@/ml/color/extractColors';
+import { decodeEmbedding, type EncodedEmbedding } from '@/ml/embeddings/embedding';
+import { personalizeTags, type LabelledExample } from '@/ml/embeddings/personalTagger';
+import { findSimilarOwned, type OwnedItem, type SimilarItem } from '@/ml/embeddings/similarItems';
 import { photoColorSample, preparePhoto } from '@/services/images/imageStore';
 import type { PickedPhoto, PreparedPhoto, ProcessedImages } from '@/services/images/types';
 import { processPhoto } from '@/services/processing/client';
@@ -25,7 +28,16 @@ export type Candidate = {
   classification: Classification;
   /** Things the user should know before saving ("only partly in the photo"). */
   notes: string[];
+  /** The garment's image embedding from the server, stored with the item when it is saved. */
+  embedding: EncodedEmbedding | null;
+  /** Clothes the user already owns that look like this one (same category and colour, very similar image). */
+  similar: SimilarItem[];
 };
+
+/** What the app knows about the user's wardrobe that helps with a new photo (decoded embeddings of saved items). */
+export type WardrobeKnowledge = { examples: LabelledExample[]; owned: OwnedItem[] };
+
+export const NO_KNOWLEDGE: WardrobeKnowledge = { examples: [], owned: [] };
 
 export type PhotoAnalysis = {
   photo: PreparedPhoto;
@@ -49,6 +61,18 @@ export const KIND_LABEL: Record<Candidate['kind'], string> = {
   scarf: 'Scarf',
 };
 
+/** "Looks similar to “Black tee” in your closet." (one, two, or "and N more"). */
+export function similarMessage(names: string[]): string {
+  const quoted = names.map((n) => `“${n}”`);
+  const list =
+    quoted.length === 1
+      ? quoted[0]
+      : quoted.length === 2
+        ? `${quoted[0]} and ${quoted[1]}`
+        : `${quoted[0]}, ${quoted[1]} and ${quoted.length - 2} more`;
+  return `Looks similar to ${list} in your closet. You can still save it if it is a different piece.`;
+}
+
 function garmentColors(g: ProcessedGarment): ColorAnalysis {
   return extractColors({
     width: g.sample.width,
@@ -67,8 +91,18 @@ function notesFor(g: ProcessedGarment): string[] {
   return notes;
 }
 
-/** Turns a server garment into a reviewable candidate. Exported for tests. */
-export function candidateFromGarment(g: ProcessedGarment, index: number): Candidate {
+/**
+ * Turns a server garment into a reviewable candidate. The tagger's answers are adjusted by what the user's saved
+ * items look like (learning from their corrections), and similar owned clothes are looked up. Exported for tests.
+ */
+export function candidateFromGarment(
+  g: ProcessedGarment,
+  index: number,
+  knowledge: WardrobeKnowledge = NO_KNOWLEDGE,
+): Candidate {
+  const embedding = decodeEmbedding(g.embedding);
+  const tags = personalizeTags(g.tags, embedding, knowledge.examples);
+  const classification = ruleClassifier.classify({ tags, colors: garmentColors(g) });
   return {
     key: `${g.kind}-${index}`,
     kind: g.kind,
@@ -80,8 +114,10 @@ export function candidateFromGarment(g: ProcessedGarment, index: number): Candid
       width: g.preview.width,
       height: g.preview.height,
     },
-    classification: ruleClassifier.classify({ tags: g.tags, colors: garmentColors(g) }),
+    classification,
     notes: notesFor(g),
+    embedding: embedding ? (g.embedding ?? null) : null,
+    similar: findSimilarOwned(embedding, classification, knowledge.owned),
   };
 }
 
@@ -99,6 +135,8 @@ async function originalCandidate(photo: PreparedPhoto): Promise<Candidate> {
     processed: null,
     classification: ruleClassifier.classify({ colors }),
     notes: [],
+    embedding: null,
+    similar: [],
   };
 }
 
@@ -111,10 +149,11 @@ export async function analysePhoto(
   config: ProcessingConfig | null,
   mode: ProcessingMode,
   onStage?: (stage: AnalysisStage) => void,
+  knowledge: WardrobeKnowledge = NO_KNOWLEDGE,
 ): Promise<PhotoAnalysis> {
   onStage?.('reading');
   const photo = await preparePhoto(picked);
-  return analysePrepared(photo, config, mode, onStage);
+  return analysePrepared(photo, config, mode, onStage, knowledge);
 }
 
 export async function analysePrepared(
@@ -122,6 +161,7 @@ export async function analysePrepared(
   config: ProcessingConfig | null,
   mode: ProcessingMode,
   onStage?: (stage: AnalysisStage) => void,
+  knowledge: WardrobeKnowledge = NO_KNOWLEDGE,
 ): Promise<PhotoAnalysis> {
   let error: ProcessingError | null = null;
   if (config) {
@@ -132,7 +172,7 @@ export async function analysePrepared(
       if (response.garments.length > 0) {
         return {
           photo,
-          candidates: response.garments.map(candidateFromGarment),
+          candidates: response.garments.map((g, i) => candidateFromGarment(g, i, knowledge)),
           processedBy: 'server',
           error: null,
           serverMode: response.mode,
