@@ -16,15 +16,17 @@ import { validateDraft, type ClothingDraft, type DraftErrors } from '@/features/
 import {
   KIND_LABEL,
   analysePhoto,
+  similarMessage,
   type AnalysisStage,
   type Candidate,
   type PhotoAnalysis,
 } from '@/features/wardrobe/photoAnalysis';
 import { useAddQueue } from '@/features/wardrobe/stores';
 import { draftFromClassification } from '@/features/wardrobe/suggest';
-import { useAddClothing } from '@/features/wardrobe/useWardrobe';
+import { loadWardrobeKnowledge, useAddClothing } from '@/features/wardrobe/useWardrobe';
 import { ImageIngestError } from '@/services/images/types';
 import { useProcessingConfig } from '@/services/processing/settingsStore';
+import { useSessionStore } from '@/store/sessionStore';
 import { colors, radius, spacing } from '@/theme/tokens';
 
 const STAGE_TEXT: Record<AnalysisStage, string> = {
@@ -53,6 +55,7 @@ function defaultSelection(candidates: Candidate[]): string[] {
 export default function NewClothing() {
   const { photos, index, mode, advance, clear } = useAddQueue();
   const config = useProcessingConfig();
+  const userId = useSessionStore((s) => s.userId);
   const add = useAddClothing();
   const [stage, setStage] = useState<AnalysisStage>('reading');
   const [review, setReview] = useState<Review | null>(null);
@@ -68,7 +71,7 @@ export default function NewClothing() {
     retry: false,
     staleTime: Infinity,
     gcTime: 0,
-    queryFn: () => analysePhoto(photo, config, mode, setStage),
+    queryFn: async () => analysePhoto(photo, config, mode, setStage, await loadWardrobeKnowledge(userId)),
   });
   const analysis = analysisQuery.data ?? null;
   const current: Review | null =
@@ -327,6 +330,9 @@ export default function NewClothing() {
                 : 'Filled in automatically. Change anything that is not right.'
             }
           />
+        ) : null}
+        {candidate.similar.length > 0 ? (
+          <FormMessage tone="info" message={similarMessage(candidate.similar.map((s) => s.name))} />
         ) : null}
         <FormMessage tone="error" message={formError} />
         <ClothingForm key={candidate.key} draft={draft} onChange={setDraft} errors={errors} check={checks} />

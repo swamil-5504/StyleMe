@@ -20,10 +20,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cv2
+import numpy as np
 
 from . import __version__, imaging, models, shopping
 from .labels import PROMPTS
-from .ml import GarmentParser, Segmenter, Tagger
+from .ml import TAGGER_BACKENDS, GarmentParser, Segmenter, Tagger
 from .pipeline import Pipeline
 
 MAX_BODY = 25 * 1024 * 1024
@@ -73,9 +74,11 @@ def b64(data: bytes) -> str:
 
 
 class State:
-    def __init__(self, token: str, quality: str):
+    def __init__(self, token: str, quality: str, tagger: str = "siglip"):
         self.token = token
         self.default_quality = quality
+        self.tagger_backend = tagger
+        self.embedding_model: str | None = None
         self.pipeline: Pipeline | None = None
         self.ready = threading.Event()
         self.error: str | None = None
@@ -85,8 +88,9 @@ class State:
         try:
             print("Loading models (first run downloads ~1 GB)…", flush=True)
             for spec in models.ALL_MODELS:
-                models.ensure(spec)
-            tagger = Tagger(PROMPTS)
+                models.ensure(spec)  # FashionCLIP (optional) is fetched by Tagger only when chosen
+            tagger = Tagger(PROMPTS, backend=self.tagger_backend)
+            self.embedding_model = tagger.model_key
             self.pipeline = Pipeline(tagger, GarmentParser(), {self.default_quality: Segmenter(self.default_quality)})
             self.ready.set()
             print("Models ready.", flush=True)
@@ -95,10 +99,11 @@ class State:
             traceback.print_exc()
 
 
-def garment_json(g) -> dict:
-    w, h, sample = imaging.color_sample(g.rgba)  # the master is always the garment alone, never the wearer
+def garment_json(g, embedding_model: str | None = None) -> dict:
+    # The master is always the garment alone, never the wearer; the room light's colour cast is removed.
+    w, h, sample = imaging.color_sample(g.rgba, gains=g.white_balance)
     thumb = cv2.resize(g.preview, imaging.THUMB_SIZE, interpolation=cv2.INTER_AREA)
-    return {
+    out = {
         "kind": g.kind,
         "master": {"png": b64(imaging.encode_png(g.rgba)), "width": g.rgba.shape[1], "height": g.rgba.shape[0]},
         "preview": {"jpeg": b64(imaging.encode_jpeg(g.preview, 90)), "width": g.preview.shape[1], "height": g.preview.shape[0]},
@@ -107,6 +112,11 @@ def garment_json(g) -> dict:
         "tags": g.tags,
         "steps": g.steps,
     }
+    if g.embedding is not None and embedding_model:
+        # float16 keeps it small (1.5 kB for 768 dims) with no measurable loss for cosine similarity.
+        vec = np.asarray(g.embedding, np.float16)
+        out["embedding"] = {"model": embedding_model, "dims": int(vec.size), "f16": b64(vec.tobytes())}
+    return out
 
 
 def make_handler(state: State):
@@ -159,7 +169,12 @@ def make_handler(state: State):
                     "version": __version__,
                     "ready": state.ready.is_set(),
                     "error": state.error,
-                    "models": [{"key": m.key, "license": m.license} for m in models.ALL_MODELS],
+                    "models": [
+                        {"key": m.key, "license": m.license}
+                        for m in (*models.ALL_MODELS, *models.OPTIONAL_MODELS)
+                        if m.key != models.TAGGER.key or state.embedding_model == m.key
+                    ],
+                    "tagger": state.embedding_model,
                 },
             )
 
@@ -228,7 +243,7 @@ def make_handler(state: State):
                         straighten=bool(request.get("straighten", True)),
                         finish=finish,
                     )
-                garments = [garment_json(g) for g in result.garments]
+                garments = [garment_json(g, state.embedding_model) for g in result.garments]
             except imaging.InvalidImage as exc:
                 return self._json(HTTPStatus.UNPROCESSABLE_ENTITY, {"error": "invalid_image", "message": str(exc)})
             except Exception:  # noqa: BLE001
@@ -273,11 +288,13 @@ def main() -> None:
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--quality", choices=("quality", "fast"), default="fast",
                         help="default background model: fast = IS-Net (~1 s), quality = BiRefNet (~10 s on CPU)")
+    parser.add_argument("--tagger", choices=TAGGER_BACKENDS, default="siglip",
+                        help="garment tagger: siglip = Marqo-FashionSigLIP (default), fashion-clip = FashionCLIP")
     parser.add_argument("--new-code", action="store_true", help="generate a new pairing code")
     args = parser.parse_args()
     shopping.load_env()
     token = load_token(reset=args.new_code)
-    state = State(token, args.quality)
+    state = State(token, args.quality, args.tagger)
     threading.Thread(target=state.load, daemon=True).start()
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     print_pairing(args.port, token)

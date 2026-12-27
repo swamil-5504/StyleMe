@@ -1,4 +1,5 @@
 import type { GarmentTags } from '@/ml/classification/types';
+import type { EncodedEmbedding } from '@/ml/embeddings/embedding';
 
 export type ProcessingQuality = 'fast' | 'quality';
 export type ProcessingMode = 'single' | 'outfit';
@@ -32,7 +33,11 @@ export type ProcessedGarment = {
     view?: 'product' | 'on_model';
     low_resolution?: boolean;
     straighten?: { applied: boolean; angle: number; symmetry: number };
+    /** Per-channel gains that removed the room light's colour cast from `sample` (null: no clear cast). */
+    white_balance?: [number, number, number] | null;
   };
+  /** Image embedding of the garment alone. Absent from older servers: everything then works as before. */
+  embedding?: EncodedEmbedding;
 };
 
 export type ProcessResponse = {

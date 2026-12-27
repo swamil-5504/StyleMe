@@ -557,9 +557,47 @@ def encode_jpeg(rgb: np.ndarray, quality: int = 90) -> bytes:
     return buf.getvalue()
 
 
-def color_sample(rgba: np.ndarray, size: int = 64) -> tuple[int, int, bytes]:
-    """A small RGBA copy (longest side `size`) the app uses for colour extraction."""
+def white_balance_gains(rgb: np.ndarray, foreground: np.ndarray) -> tuple[float, float, float] | None:
+    """Per-channel gains that remove the colour cast of the room light, or None when there is no clear cast.
+
+    Room light tints everything (warm bulbs make navy look purple-grey, daylight through a window makes white look
+    blue). The light's colour is estimated from the *background* around the garment (walls, floor, bed), using only
+    its near-neutral pixels: strongly coloured surfaces (a blue wall) are left out, so they are not mistaken for a
+    cast. The estimate is a shades-of-grey mean (Minkowski p = 6) in linear light. Gains are capped at +-20 % so a
+    wrong guess can never change a colour's name drastically.
+    """
+    lin = (rgb.astype(np.float32) / 255.0) ** 2.2
+    hsv = cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV)
+    value, saturation = hsv[..., 2], hsv[..., 1]
+    usable = (foreground < 0.1) & (saturation < 90) & (value > 25) & (value < 250)
+    if usable.mean() < 0.05:  # too little background to judge the light
+        return None
+    px = lin[usable]
+    illuminant = np.power(np.mean(px**6, axis=0), 1 / 6)
+    if not np.all(illuminant > 1e-4):
+        return None
+    gains = np.clip(illuminant.mean() / illuminant, 0.8, 1.25)
+    if np.abs(gains - 1).max() < 0.03:  # neutral enough: leave colours exactly as photographed
+        return None
+    return tuple(round(float(g), 4) for g in gains)  # type: ignore[return-value]
+
+
+def apply_white_balance(rgb: np.ndarray, gains: tuple[float, float, float] | None) -> np.ndarray:
+    """Applies `white_balance_gains` in linear light (so dark and bright tones shift consistently)."""
+    if gains is None:
+        return rgb
+    lin = (rgb.astype(np.float32) / 255.0) ** 2.2 * np.asarray(gains, np.float32)
+    return (np.clip(lin, 0, 1) ** (1 / 2.2) * 255).round().astype(np.uint8)
+
+
+def color_sample(
+    rgba: np.ndarray, size: int = 64, gains: tuple[float, float, float] | None = None
+) -> tuple[int, int, bytes]:
+    """A small RGBA copy (longest side `size`) the app uses for colour extraction, with the room light's colour
+    cast removed when `gains` are given (the stored images keep the colours as photographed)."""
     h, w = rgba.shape[:2]
     scale = size / max(h, w)
     small = cv2.resize(rgba, (max(1, round(w * scale)), max(1, round(h * scale))), interpolation=cv2.INTER_AREA)
+    if gains is not None:
+        small = np.dstack([apply_white_balance(small[..., :3], gains), small[..., 3]])
     return small.shape[1], small.shape[0], small.tobytes()
