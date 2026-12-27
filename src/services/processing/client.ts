@@ -81,6 +81,7 @@ export function processPhoto(
         mode,
         quality: config.quality,
         enhance: config.enhance,
+        finish: config.finish,
         straighten: config.straighten,
       }),
     },

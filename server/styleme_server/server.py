@@ -19,8 +19,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import shopping
-from . import __version__, imaging, models
+import cv2
+
+from . import __version__, imaging, models, shopping
 from .labels import PROMPTS
 from .ml import GarmentParser, Segmenter, Tagger
 from .pipeline import Pipeline
@@ -95,8 +96,8 @@ class State:
 
 
 def garment_json(g) -> dict:
-    w, h, sample = imaging.color_sample(g.rgba)
-    thumb = imaging.compose_preview(g.rgba, imaging.THUMB_SIZE)
+    w, h, sample = imaging.color_sample(g.rgba)  # the master is always the garment alone, never the wearer
+    thumb = cv2.resize(g.preview, imaging.THUMB_SIZE, interpolation=cv2.INTER_AREA)
     return {
         "kind": g.kind,
         "master": {"png": b64(imaging.encode_png(g.rgba)), "width": g.rgba.shape[1], "height": g.rgba.shape[0]},
@@ -210,7 +211,8 @@ def make_handler(state: State):
                 image = base64.b64decode(request["image"], validate=True)
                 mode = request.get("mode", "single")
                 quality = request.get("quality", state.default_quality)
-                if mode not in ("single", "outfit") or quality not in ("quality", "fast"):
+                finish = request.get("finish", "standard")
+                if mode not in ("single", "outfit") or quality not in ("quality", "fast") or finish not in imaging.FINISH_LEVELS:
                     raise ValueError("bad options")
             except Exception:  # noqa: BLE001
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": "bad_request", "message": "Malformed request."})
@@ -224,6 +226,7 @@ def make_handler(state: State):
                         quality=quality,
                         enhance=bool(request.get("enhance", True)),
                         straighten=bool(request.get("straighten", True)),
+                        finish=finish,
                     )
                 garments = [garment_json(g) for g in result.garments]
             except imaging.InvalidImage as exc:

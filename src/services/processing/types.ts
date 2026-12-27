@@ -2,12 +2,15 @@ import type { GarmentTags } from '@/ml/classification/types';
 
 export type ProcessingQuality = 'fast' | 'quality';
 export type ProcessingMode = 'single' | 'outfit';
+/** How hard the clean-up irons out creases, lint and frizzy edges on single garments. */
+export type ProcessingFinish = 'standard' | 'strong';
 
 export type ProcessingConfig = {
   url: string;
   token: string;
   quality: ProcessingQuality;
   enhance: boolean;
+  finish: ProcessingFinish;
   straighten: boolean;
 };
 
@@ -25,6 +28,8 @@ export type ProcessedGarment = {
     coverage: number;
     partial: boolean;
     enhanced: boolean;
+    finish?: ProcessingFinish | 'off';
+    view?: 'product' | 'on_model';
     low_resolution?: boolean;
     straighten?: { applied: boolean; angle: number; symmetry: number };
   };
