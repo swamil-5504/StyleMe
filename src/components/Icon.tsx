@@ -18,9 +18,14 @@ const PATHS = {
   edit: 'M5 19h3.5L18 9.5 14.5 6 5 15.5zM13 7.5l3.5 3.5',
   flip: 'M4 12a8 8 0 0 1 14-5.3M18 4v3h-3M20 12a8 8 0 0 1-14 5.3M6 20v-3h3',
   back: 'M15 5l-7 7 7 7',
+  bookmark: 'M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z',
+  'thumb-down': 'M10 15v4a2 2 0 0 0 2 2l3.5-7V4H7.6a2 2 0 0 0-2 1.6l-1.4 7A2 2 0 0 0 6.2 15zM15.5 4H19v10h-3.5',
+  refresh: 'M20 11a8 8 0 0 0-14.6-4.4M4 4v3h3M4 13a8 8 0 0 0 14.6 4.4M20 20v-3h-3',
+  swap: 'M7 7h12l-3-3M17 17H5l3 3',
+  forward: 'M9 5l7 7-7 7',
 } as const;
 
-export type IconName = keyof typeof PATHS | 'heart-fill' | 'dot';
+export type IconName = keyof typeof PATHS | 'heart-fill' | 'bookmark-fill' | 'dot';
 
 type Props = { name: IconName; size?: number; color?: string };
 
@@ -32,8 +37,8 @@ export function Icon({ name, size = 22, color = colors.text }: Props) {
       </Svg>
     );
   }
-  const filled = name === 'heart-fill';
-  const d = PATHS[filled ? 'heart' : name];
+  const filled = name === 'heart-fill' || name === 'bookmark-fill';
+  const d = PATHS[name === 'heart-fill' ? 'heart' : name === 'bookmark-fill' ? 'bookmark' : name];
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" accessibilityElementsHidden importantForAccessibility="no">
       <Path

@@ -11,6 +11,7 @@ import { IconButton } from '@/components/IconButton';
 import { ListRow, ListSection } from '@/components/ListRow';
 import { TextLink } from '@/components/TextLink';
 import { labelFor } from '@/features/profile/preferences';
+import { styleAround } from '@/features/discover/filters';
 import {
   CATEGORY_GROUPS,
   ITEM_FITS,
@@ -212,6 +213,14 @@ export default function ClothingDetail() {
             onPress={() => router.push({ pathname: '/clothing/[id]/edit', params: { id: item.id } })}
           />
           <Button label="Replace photo" variant="secondary" loading={replace.isPending} onPress={replacePhoto} />
+          <Button
+            label="Style this item"
+            variant="secondary"
+            onPress={() => {
+              styleAround(item.id);
+              router.navigate('/stylist');
+            }}
+          />
           <Button
             label="Delete item"
             variant="ghost"

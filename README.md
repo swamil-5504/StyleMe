@@ -3,8 +3,8 @@
 AI-powered digital wardrobe and personal stylist. Photograph the clothes you own; StyleMe builds a clean digital
 closet and recommends outfits **only from items you actually own**.
 
-Current release: **v0.5.0: Image processing & clothing intelligence** (see [RELEASES.md](RELEASES.md) and
-[BUILD_STATUS.md](BUILD_STATUS.md)). Next: v0.6, the AI Stylist.
+Current release: **v0.6.0: AI Stylist** (see [RELEASES.md](RELEASES.md) and
+[BUILD_STATUS.md](BUILD_STATUS.md)). Next: shopping, budget outfits and virtual try-on (issue #2).
 
 ## Work done so far
 
@@ -15,7 +15,7 @@ Current release: **v0.5.0: Image processing & clothing intelligence** (see [RELE
 | 0.3 | Digital closet | Add clothes from camera or library (up to 10 at once), SQLite wardrobe, grid, search, category tabs, filters, sort, favourites, bulk select, item detail/edit/replace/delete, home stats | Done; camera/library still to be confirmed on a physical iPhone |
 | 0.4 | Image processing | Background removal, hanger/speck clean-up, straightening, edge refinement, light clean-up, standard #E9E9E9 catalogue previews, transparent masters; **outfit photos of you are split into top, bottoms, shoes, bag** | Done (runs on the free StyleMe server on your PC) |
 | 0.5 | Clothing intelligence | Automatic category, colours (CIELAB clustering), pattern, material, sleeves, fit, style, formality and seasons, with "Please check" on uncertain fields; everything editable | Done |
-| 0.6 | AI Stylist | Outfits only from your own closet, colour theory, explainable scores, saved outfits, feedback | Next |
+| 0.6 | AI Stylist | Outfits only from your own closet: occasion/season filters, colour theory, explainable scores, replace any piece, saved outfits, likes/dislikes that train a personal model, today's outfit | Done |
 | 0.7 | MVP polish | Regression tests, performance, final verification | Planned |
 
 How it fits together:
@@ -152,6 +152,7 @@ scripts/          Asset generation scripts
 
 - [docs/architecture.md](docs/architecture.md): architecture, layers, roadmap
 - [docs/database.md](docs/database.md): SQLite schema, migrations, repositories
+- [docs/recommendations.md](docs/recommendations.md): outfit engine, scoring formula, personal model
 - [docs/ml-pipeline.md](docs/ml-pipeline.md): image processing and classification pipeline, models, licences
 - [docs/supabase-setup.md](docs/supabase-setup.md): optional email accounts
 - [docs/ios-setup.md](docs/ios-setup.md): installing on iPhone, Apple account options

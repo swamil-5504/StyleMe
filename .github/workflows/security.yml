@@ -1,0 +1,100 @@
+# Dependency and security checks: on every PR to main, every push to main, and weekly (new advisories appear
+# for unchanged dependencies too).
+name: Security
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 6 * * 1' # Mondays 06:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  dependency-review:
+    name: Dependency review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      # Fails the PR if it ADDS a dependency with a high/critical advisory or a disallowed licence.
+      - uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: high
+          deny-licenses: GPL-3.0, AGPL-3.0
+          comment-summary-in-pr: on-failure
+
+  dependency-changes:
+    name: Dependency change review
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+      - name: List added/changed packages and flag risky ones
+        run: node scripts/ci/dependency-changes.mjs "origin/${{ github.base_ref }}"
+
+  audit:
+    name: npm audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci --ignore-scripts
+      - name: Report all advisories
+        run: |
+          npm audit --json > audit.json || true
+          node -e "const a=require('./audit.json').metadata.vulnerabilities;const s='### npm audit\n\n| severity | count |\n|---|---|\n'+Object.entries(a).map(([k,v])=>'| '+k+' | '+v+' |').join('\n');require('fs').appendFileSync(process.env.GITHUB_STEP_SUMMARY,s+'\n');console.log(a)"
+      # Known high advisories sit in Expo's build tooling (plist/xcode/@expo/config) and test tooling (jsdom) and
+      # only clear with an SDK upgrade; NEW ones are blocked by "Dependency review". Critical always fails.
+      - name: Fail on critical advisories
+        run: npm audit --audit-level=critical
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, python]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: ${{ matrix.language }}
+          queries: security-and-quality
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: /language:${{ matrix.language }}

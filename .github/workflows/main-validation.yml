@@ -1,0 +1,48 @@
+# Runs on every push to main (including merged PRs): core checks always, area checks for what the merge touched,
+# no duplicate native build. Run it by hand (Actions → Main validation → Run workflow) for a full build. The release pipeline only runs after this passes.
+name: Main validation
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      include_ios:
+        description: Include iOS prebuild and iOS bundle export
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-validation-${{ github.sha }}
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    name: Checks
+    uses: ./.github/workflows/checks.yml
+    permissions:
+      contents: read
+      pull-requests: read
+    with:
+      # Merge to main: core checks + whatever area the merge touched, but no second Android build of code its PR
+      # already built. Manual run: everything, including the Android build (and iOS if ticked).
+      run_all: ${{ github.event_name == 'workflow_dispatch' }}
+      android_build: ${{ github.event_name == 'workflow_dispatch' && 'always' || 'never' }}
+      include_ios: ${{ inputs.include_ios == true }}
+
+  healthy:
+    name: Main is healthy
+    if: always()
+    needs: checks
+    runs-on: ubuntu-latest
+    steps:
+      - name: All checks passed on main
+        run: |
+          echo "checks result: ${{ needs.checks.result }}"
+          if [ "${{ needs.checks.result }}" != success ]; then
+            echo "::error::main is broken at ${{ github.sha }}. Fix forward with a PR or revert the last merge."
+            exit 1
+          fi

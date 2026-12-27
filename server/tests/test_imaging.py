@@ -133,5 +133,44 @@ class LoadTest(unittest.TestCase):
             imaging.load_image(b"not an image")
 
 
+
+class EdgeQualityTests(unittest.TestCase):
+    def test_smooth_contour_removes_stair_steps_without_changing_area(self):
+        # A circle drawn at 1/8 resolution and upscaled with nearest neighbour has blocky edges.
+        small = np.zeros((40, 40), np.uint8)
+        cv2.circle(small, (20, 20), 14, 1, -1)
+        blocky = cv2.resize(small, (320, 320), interpolation=cv2.INTER_NEAREST)
+        smooth = imaging.smooth_contour(blocky, sigma=4)
+        perimeter = lambda m: cv2.arcLength(  # noqa: E731
+            max(cv2.findContours(m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)[0], key=cv2.contourArea), True
+        )
+        self.assertLess(perimeter(smooth), perimeter(blocky) * 0.95)  # fewer steps
+        self.assertAlmostEqual(smooth.sum() / blocky.sum(), 1.0, delta=0.02)  # same garment area
+
+    def test_colour_guide_finds_edges_of_equal_brightness(self):
+        # Left half red, right half green with (almost) the same grey value: a grey guide cannot see the edge.
+        img = np.zeros((120, 120, 3), np.float32)
+        img[:, :60] = (0.8, 0.2, 0.2)
+        img[:, 60:] = (0.25, 0.48, 0.25)  # grey 0.385 vs 0.379
+        rough = np.zeros((120, 120), np.float32)
+        rough[:, :64] = 1  # mask overshoots the real edge by 4 px (within the filter radius)
+        grey = cv2.cvtColor(img, cv2.COLOR_RGB2GRAY)
+        by_grey = imaging.guided_filter(grey, rough, 8, 1e-3)
+        by_colour = imaging.guided_filter_color(img, rough, 8, 1e-3)
+        # The colour-guided mask steps down exactly at the real edge (x = 59 -> 60); the grey one only ramps.
+        step = lambda a: float(a[:, 59].mean() - a[:, 60].mean())  # noqa: E731
+        self.assertGreater(step(by_colour), 0.3)
+        self.assertGreater(step(by_colour), 4 * step(by_grey))
+
+    def test_refine_alpha_is_solid_inside_and_clear_outside(self):
+        rgb = np.full((200, 200, 3), 230, np.uint8)
+        cv2.rectangle(rgb, (50, 50), (150, 150), (40, 60, 120), -1)
+        prob = np.zeros((200, 200), np.float32)
+        prob[45:155, 45:155] = 0.9
+        alpha = imaging.refine_alpha(rgb, prob)
+        self.assertGreater(alpha[100, 100], 0.99)
+        self.assertLess(alpha[10, 10], 0.01)
+        self.assertLess(alpha[100, 160], 0.05)  # the overshoot onto the background is removed
+
 if __name__ == "__main__":
     unittest.main()

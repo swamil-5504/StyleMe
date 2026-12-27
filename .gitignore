@@ -69,3 +69,6 @@ server/.pairing-token
 __pycache__/
 *.pyc
 server/logs/
+server/.env
+
+server/feeds/
